@@ -1,0 +1,60 @@
+use crate::model::{Capture, Command};
+use anyhow::Result;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "linux")]
+pub mod wayland;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "linux")]
+mod x11;
+
+#[cfg(target_os = "linux")]
+pub fn is_wayland() -> bool {
+    match std::env::var("XDG_SESSION_TYPE").as_deref() {
+        Ok("wayland") => true,
+        Ok("x11") => false,
+        _ => std::env::var_os("WAYLAND_DISPLAY").is_some_and(|s| !s.is_empty()),
+    }
+}
+
+/// Resolve the monitor while the command is being handled. Only pixel copying
+/// waits for dismissal of a settings window or tray menu.
+pub fn prepare(
+    el: &winit::event_loop::ActiveEventLoop,
+    command: Command,
+) -> impl FnOnce() -> Result<Option<Capture>> + Send + 'static {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = (el, command);
+        let monitor = windows::monitor_at_cursor();
+        move || windows::capture(monitor?).map(Some)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let portal = is_wayland();
+        let size = if portal && command == Command::Full {
+            let mut monitors = el.available_monitors();
+            match (monitors.next(), monitors.next()) {
+                (Some(monitor), None) => Some(monitor.size().into()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        move || {
+            if portal {
+                wayland::capture(command, size)
+            } else {
+                x11::capture().map(Some)
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (el, command);
+        || macos::capture().map(Some)
+    }
+}

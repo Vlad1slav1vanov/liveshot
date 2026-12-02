@@ -1,0 +1,121 @@
+use super::App;
+use crate::{
+    controls,
+    fonts::Fonts,
+    model::{Capture, Command},
+};
+use anyhow::Result;
+use std::path::PathBuf;
+use winit::{
+    application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop,
+    window::WindowId,
+};
+
+pub(crate) enum Event {
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    Command(Command),
+    Menu(Command),
+    Hotkey(u32),
+    Captured(Command, Result<Option<Capture>>),
+    EditorFonts(WindowId, Box<Fonts>, Option<(u64, u64)>),
+    Saved(Result<PathBuf>),
+    #[cfg(target_os = "linux")]
+    PortalLabels([String; 2]),
+    #[cfg(target_os = "linux")]
+    PortalUnavailable(String),
+    #[cfg(target_os = "linux")]
+    ScreenshotAccess(Command, Result<()>),
+    #[cfg(target_os = "linux")]
+    Notice(String),
+}
+
+impl ApplicationHandler<Event> for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.initialized {
+            return;
+        }
+
+        self.initialized = true;
+        match controls::tray(self.proxy.clone()) {
+            Ok(tray) => self.tray = Some(tray),
+            Err(e) => eprintln!("Tray: {e:#}"),
+        }
+
+        self.initialize_shortcuts();
+
+        if let Some(cmd) = self.initial.take() {
+            self.command(el, cmd, false);
+        } else if !self.notice.is_empty() || self.tray.is_none() {
+            self.show_settings(el);
+        }
+    }
+
+    fn user_event(&mut self, el: &ActiveEventLoop, event: Event) {
+        match event {
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            Event::Command(cmd) => self.command(el, cmd, false),
+            Event::Menu(cmd) => self.command(el, cmd, true),
+            Event::Hotkey(id) => self.hotkey(el, id),
+            Event::Captured(cmd, result) => self.captured(el, cmd, result),
+            Event::EditorFonts(window, fonts, timing) => {
+                if let Some(ui) = &mut self.ui
+                    && ui.window.id() == window
+                {
+                    ui.fonts = *fonts;
+                    if let Some(trace) = &mut ui.trace
+                        && let Some((started, finished)) = timing
+                    {
+                        trace.stage("fonts", started, finished);
+                    }
+                    if self
+                        .editor
+                        .as_ref()
+                        .is_some_and(|editor| editor.rect.is_some())
+                    {
+                        self.redraw();
+                    }
+                }
+            }
+            Event::Saved(result) => {
+                self.busy = false;
+                match result {
+                    Ok(_) => self.close(),
+                    Err(e) => self.notice(el, format!("{e:#}")),
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Event::ScreenshotAccess(cmd, result) => {
+                self.busy = false;
+                match result {
+                    Ok(()) => {
+                        self.access_required = false;
+                        self.command(el, cmd, false);
+                    }
+                    Err(e) => self.notice(el, format!("Доступ к снимку экрана не получен. {e:#}")),
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Event::PortalLabels(labels) => {
+                self.labels = labels;
+                self.redraw();
+            }
+            #[cfg(target_os = "linux")]
+            Event::PortalUnavailable(reason) => {
+                self.portal = None;
+                self.labels = ["liveshot area".into(), "liveshot full".into()];
+                eprintln!("GlobalShortcuts: {reason}");
+                self.redraw();
+            }
+            #[cfg(target_os = "linux")]
+            Event::Notice(msg) => self.notice(el, msg),
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.ui.as_ref().is_some_and(|ui| ui.window.id() == id)
+            && let Err(e) = self.window_input(el, event)
+        {
+            self.notice(el, format!("{e:#}"));
+        }
+    }
+}

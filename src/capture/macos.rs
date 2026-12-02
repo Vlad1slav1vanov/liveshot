@@ -1,0 +1,137 @@
+use crate::model::Capture;
+use anyhow::{Context, Result, bail, ensure};
+use block2::RcBlock;
+use core_graphics::{
+    access::ScreenCaptureAccess,
+    base::kCGImageAlphaPremultipliedLast,
+    color_space::CGColorSpace,
+    context::CGContext,
+    display::CGDisplay,
+    event::CGEvent,
+    event_source::{CGEventSource, CGEventSourceStateID},
+    geometry::{CGPoint, CGRect, CGSize},
+    image::CGImageRef,
+};
+use foreign_types::ForeignTypeRef;
+use objc2::AnyThread;
+use objc2_foundation::{NSArray, NSError};
+use objc2_screen_capture_kit::{
+    SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
+};
+use std::sync::mpsc;
+use tiny_skia::Pixmap;
+
+pub fn capture() -> Result<Capture> {
+    ensure!(
+        objc2::available!(macos = 14.0),
+        "Liveshot requires macOS 14 or later"
+    );
+
+    let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
+        .ok()
+        .context("Cannot locate pointer")?;
+    let point = CGEvent::new(source)
+        .ok()
+        .context("Cannot read pointer")?
+        .location();
+    let (ids, count) = CGDisplay::displays_with_point(point, 1)
+        .map_err(|e| anyhow::anyhow!("Display lookup failed ({e})"))?;
+    ensure!(count > 0, "No display at pointer");
+    let id = ids[0];
+    ensure!(
+        ScreenCaptureAccess.preflight() || ScreenCaptureAccess.request(),
+        "Allow Liveshot in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen Liveshot."
+    );
+
+    let (send, recv) = mpsc::channel();
+
+    // ScreenCaptureKit invokes these blocks on its queues. Copy the bitmap
+    // inside the callback, while the borrowed Objective-C objects are valid.
+    let content = RcBlock::new(
+        move |content: *mut SCShareableContent, error: *mut NSError| unsafe {
+            let result = (|| -> Result<()> {
+                if let Some(err) = error.as_ref() {
+                    bail!("{}", err.localizedDescription());
+                }
+
+                let list = content
+                    .as_ref()
+                    .context("Missing shareable content")?
+                    .displays();
+                let display = list
+                    .iter()
+                    .find(|d| d.displayID() == id)
+                    .context("Monitor disconnected")?;
+
+                let filter = SCContentFilter::initWithDisplay_excludingWindows(
+                    SCContentFilter::alloc(),
+                    &display,
+                    &NSArray::new(),
+                );
+                let bounds = filter.contentRect();
+                let scale = f64::from(filter.pointPixelScale());
+                let config = SCStreamConfiguration::new();
+                config.setWidth((bounds.size.width * scale).round() as usize);
+                config.setHeight((bounds.size.height * scale).round() as usize);
+                config.setShowsCursor(false);
+
+                let ready = send.clone();
+                let image = RcBlock::new(
+                    move |ptr: *mut objc2_core_graphics::CGImage, err: *mut NSError| {
+                        let frame = (|| -> Result<Capture> {
+                            if let Some(e) = err.as_ref() {
+                                bail!("{}", e.localizedDescription());
+                            }
+                            ensure!(!ptr.is_null(), "Empty screenshot");
+                            let img = CGImageRef::from_ptr(ptr.cast()).to_owned();
+                            let (w, h) = (img.width(), img.height());
+                            let mut pixels = Pixmap::new(w.try_into()?, h.try_into()?)
+                                .context("Invalid display dimensions")?;
+
+                            let ctx = CGContext::create_bitmap_context(
+                                Some(pixels.data_mut().as_mut_ptr().cast()),
+                                w,
+                                h,
+                                8,
+                                w * 4,
+                                &CGColorSpace::create_device_rgb(),
+                                kCGImageAlphaPremultipliedLast,
+                            );
+                            ctx.draw_image(
+                                CGRect::new(
+                                    &CGPoint::new(0., 0.),
+                                    &CGSize::new(w as f64, h as f64),
+                                ),
+                                &img,
+                            );
+                            drop(ctx);
+
+                            Ok(Capture {
+                                pixels,
+                                display: Some(crate::model::Display::Mac(id)),
+                                selected: false,
+                            })
+                        })();
+                        let _ = ready.send(frame);
+                    },
+                );
+
+                SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(
+                    &filter,
+                    &config,
+                    Some(&image),
+                );
+                Ok(())
+            })();
+            if let Err(e) = result {
+                let _ = send.send(Err(e));
+            }
+        },
+    );
+    unsafe {
+        SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(false,true,&content);
+    }
+
+    recv.recv_timeout(std::time::Duration::from_secs(30))
+        .context("ScreenCaptureKit timed out")?
+}

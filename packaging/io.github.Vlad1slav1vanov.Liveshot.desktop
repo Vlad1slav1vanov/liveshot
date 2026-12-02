@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Liveshot
+Comment=Capture and annotate screenshots
+Exec=liveshot settings
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Utility;
+StartupNotify=false
