@@ -7,6 +7,9 @@ mod surface;
 mod toolbar;
 mod widgets;
 
+#[cfg(all(test, windows))]
+pub(crate) use toolbar::tool_center;
+
 use crate::{
     editor::{EditAction, Editor, View},
     fonts::Fonts,
@@ -21,16 +24,30 @@ use tiny_skia::{Pixmap, Rect};
 use winit::{
     dpi::LogicalSize,
     event_loop::ActiveEventLoop,
-    window::{Window, WindowLevel},
+    window::{CursorIcon, CustomCursor, Window, WindowLevel},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Edit(EditAction),
+    #[cfg(windows)]
+    Copy,
     Save,
+    Close,
+    TextField,
+    Palette(PaletteAction),
     Folder,
     Key(usize),
     Command(Command),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaletteAction {
+    Shade,
+    Hue,
+    Preset(usize),
+    Hex,
+    Background,
 }
 
 pub struct WindowUi {
@@ -42,6 +59,8 @@ pub struct WindowUi {
     output_history: surface::OutputHistory,
     pub(crate) trace: Option<interaction_trace::Trace>,
     hits: Vec<(Rect, Action)>,
+    cursor: Option<CursorIcon>,
+    pipette: Option<CustomCursor>,
     pub fonts: Fonts,
 }
 
@@ -70,7 +89,7 @@ pub(crate) fn capture_attributes(
 
 impl WindowUi {
     pub(crate) fn preload_editor_fonts(scale: f32) -> Fonts {
-        Fonts::preload(toolbar::Toolbar::labels(), 14. * scale)
+        Fonts::preload(["#0123456789ABCDEF"], 14. * scale)
     }
 
     pub fn new(el: &ActiveEventLoop, editor: Option<&Editor>) -> Result<Self> {
@@ -113,20 +132,36 @@ impl WindowUi {
                 }
             }
         }
+        #[cfg(windows)]
+        if attrs.decorations {
+            use winit::{
+                platform::windows::{IconExtWindows, WindowAttributesExtWindows},
+                window::Icon,
+            };
+            let icon = Icon::from_resource(crate::icons::APP, None)?;
+            attrs = attrs
+                .with_window_icon(Some(icon.clone()))
+                .with_taskbar_icon(Some(icon));
+        }
         #[cfg(target_os = "linux")]
         {
             use winit::platform::wayland::WindowAttributesExtWayland;
             attrs =
                 WindowAttributesExtWayland::with_name(attrs, crate::portals::APP_ID, "liveshot");
+            if attrs.decorations {
+                let (rgba, width, height) =
+                    crate::icons::png_rgba(include_bytes!("../../assets/icons/liveshot.png"))?;
+                attrs = attrs
+                    .with_window_icon(Some(winit::window::Icon::from_rgba(rgba, width, height)?));
+            }
         }
 
         let trace = editor.and_then(|_| interaction_trace::Trace::from_env());
         let window = el.create_window(attrs)?;
-        if editor.is_some() {
-            window.set_cursor(winit::window::CursorIcon::Crosshair);
-        }
-
         let mut ui = Self::from_window(window)?;
+        if editor.is_some() {
+            ui.set_cursor(CursorIcon::Crosshair);
+        }
         ui.trace = trace;
         Ok(ui)
     }
@@ -138,6 +173,36 @@ impl WindowUi {
 
     pub fn hit(&self, p: Point) -> Option<Action> {
         hit(&self.hits, p)
+    }
+
+    pub(crate) fn hit_bounds(&self, action: Action) -> Option<Rect> {
+        self.hits
+            .iter()
+            .rev()
+            .find(|(_, candidate)| *candidate == action)
+            .map(|(bounds, _)| *bounds)
+    }
+
+    pub(crate) fn set_cursor(&mut self, cursor: CursorIcon) {
+        if self.cursor != Some(cursor) {
+            self.window.set_cursor(cursor);
+            self.cursor = Some(cursor);
+        }
+    }
+
+    pub(crate) fn set_pipette_cursor(&mut self, el: &ActiveEventLoop) {
+        if self.cursor.is_none() {
+            return;
+        }
+        if self.pipette.is_none() {
+            self.pipette = widgets::pipette().map(|image| el.create_custom_cursor(image));
+        }
+        if let Some(cursor) = &self.pipette {
+            self.window.set_cursor(cursor.clone());
+            self.cursor = None;
+        } else {
+            self.set_cursor(CursorIcon::Crosshair);
+        }
     }
 
     fn scale(&self) -> f32 {

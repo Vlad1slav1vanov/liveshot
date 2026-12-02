@@ -13,6 +13,29 @@ pub fn save(dir: &Path, image: &Pixmap) -> Result<PathBuf> {
     .with_context(|| format!("Не удалось сохранить снимок в {}", dir.display()))
 }
 
+pub(crate) fn suggested_name() -> Result<String> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(format!(
+        "Liveshot-{}-{:09}.png",
+        time.as_secs(),
+        time.subsec_nanos()
+    ))
+}
+
+pub(crate) fn save_selected(path: &Path, replace: bool, image: &Pixmap) -> Result<PathBuf> {
+    (|| -> Result<PathBuf> {
+        let parent = path.parent().context("Нет папки назначения")?;
+        let temp = write_temp(parent, |out| encode_png(out, image))?;
+        if replace {
+            temp.persist(path)?;
+        } else {
+            temp.persist_noclobber(path)?;
+        }
+        Ok(path.to_owned())
+    })()
+    .with_context(|| format!("Не удалось сохранить снимок в {}", path.display()))
+}
+
 fn encode_png(out: &mut dyn Write, image: &Pixmap) -> Result<()> {
     let mut encoder = png::Encoder::new(out, image.width(), image.height());
     encoder.set_color(png::ColorType::Rgba);
@@ -47,12 +70,7 @@ fn write_unique(
     stem: &str,
     encode: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<PathBuf> {
-    let mut temp = NamedTempFile::new_in(dir)?;
-    {
-        let mut writer = BufWriter::new(temp.as_file_mut());
-        encode(&mut writer)?;
-        writer.flush()?;
-    }
+    let mut temp = write_temp(dir, encode)?;
 
     for number in 0u64.. {
         let name = if number == 0 {
@@ -69,6 +87,18 @@ fn write_unique(
         }
     }
     unreachable!()
+}
+
+fn write_temp(
+    dir: &Path,
+    encode: impl FnOnce(&mut dyn Write) -> Result<()>,
+) -> Result<NamedTempFile> {
+    let mut temp = NamedTempFile::new_in(dir)?;
+    let mut writer = BufWriter::new(temp.as_file_mut());
+    encode(&mut writer)?;
+    writer.flush()?;
+    drop(writer);
+    Ok(temp)
 }
 
 #[cfg(test)]
@@ -104,6 +134,23 @@ mod tests {
         assert_eq!(Pixmap::load_png(&other).unwrap(), second_image);
         assert_ne!(other, path);
         assert_eq!(Pixmap::load_png(path).unwrap(), image);
+    }
+
+    #[test]
+    fn selected_path_is_written_and_existing_file_requires_permission_to_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("selected name.png");
+        let mut image = Pixmap::new(8, 3).unwrap();
+        image.fill(tiny_skia::Color::WHITE);
+        assert_eq!(save_selected(&path, false, &image).unwrap(), path);
+        let original = Pixmap::load_png(&path).unwrap();
+
+        image.fill(tiny_skia::Color::BLACK);
+        assert!(save_selected(&path, false, &image).is_err());
+        assert_eq!(Pixmap::load_png(&path).unwrap(), original);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(save_selected(&path, true, &image).unwrap(), path);
+        assert_eq!(Pixmap::load_png(&path).unwrap(), image);
     }
 
     #[test]

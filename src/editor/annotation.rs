@@ -1,7 +1,7 @@
 use crate::{fonts::Fonts, model::Point};
 use tiny_skia::{Paint, PathBuilder, PixmapMut, Rect, Stroke, Transform};
 
-pub(super) const PALETTE: [[u8; 3]; 6] = [
+pub(crate) const PALETTE: [[u8; 3]; 6] = [
     [242, 65, 58],
     [255, 194, 44],
     [44, 192, 132],

@@ -71,6 +71,7 @@ impl Scenario {
             editor.release(Self::Resize.position(size, 0));
 
             if !matches!(self, Self::Resize) {
+                editor.apply(EditAction::Tool(Tool::Arrow));
                 editor.press(Point::new(start.x + 30., start.y + 42.), 6.);
                 editor.release(Point::new(start.x + 140., start.y + 80.));
                 editor.apply(EditAction::Tool(Tool::Box));
@@ -79,12 +80,15 @@ impl Scenario {
             }
         }
 
-        editor.apply(EditAction::Tool(match self {
+        let tool = match self {
             Self::Select | Self::Resize => Tool::Select,
             Self::Arrow => Tool::Arrow,
             Self::Box => Tool::Box,
             Self::Pen | Self::LongPen => Tool::Pen,
-        }));
+        };
+        if editor.tool != tool {
+            editor.apply(EditAction::Tool(tool));
+        }
         editor.press(start, 6.);
     }
 }

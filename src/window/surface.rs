@@ -67,6 +67,8 @@ impl WindowUi {
             output_history: OutputHistory::default(),
             trace: None,
             hits: vec![],
+            cursor: Some(Default::default()),
+            pipette: None,
             fonts: Fonts::default(),
         })
     }

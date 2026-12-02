@@ -1,11 +1,10 @@
 use crate::model::Point;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
-use tiny_skia::{Pixmap, PixmapMut};
+use tiny_skia::{IntRect, Pixmap, PixmapMut};
 
 #[derive(Default)]
 pub struct Fonts {
     cache: Option<(FontSystem, SwashCache)>,
-    pub(crate) labels_deferred: bool,
 }
 
 impl Fonts {
@@ -14,7 +13,6 @@ impl Fonts {
         let has_fonts = system.db().faces().next().is_some();
         let mut fonts = Self {
             cache: has_fonts.then(|| (system, SwashCache::new())),
-            labels_deferred: false,
         };
         if has_fonts && let Some(mut target) = Pixmap::new(1, 1) {
             for label in labels {
@@ -38,11 +36,24 @@ impl Fonts {
         size: f32,
         rgb: [u8; 3],
     ) {
+        self.draw_clipped(canvas, at, text, size, rgb, None);
+    }
+
+    pub(crate) fn width(&mut self, text: &str, size: f32) -> f32 {
+        self.shape(text, size).map_or(0., |buffer| {
+            buffer
+                .layout_runs()
+                .map(|run| run.line_w)
+                .fold(0., f32::max)
+        })
+    }
+
+    fn shape(&mut self, text: &str, size: f32) -> Option<Buffer> {
         if text.is_empty() || size < 1. {
-            return;
+            return None;
         }
 
-        let (system, cache) = self.cache.get_or_insert_with(|| {
+        let (system, _) = self.cache.get_or_insert_with(|| {
             let system = FontSystem::new();
 
             if system.db().faces().next().is_none() {
@@ -57,9 +68,7 @@ impl Fonts {
             (system, SwashCache::new())
         });
 
-        if system.db().faces().next().is_none() {
-            return;
-        }
+        system.db().faces().next()?;
 
         let mut buffer = Buffer::new(system, Metrics::new(size, size * 1.25));
         buffer.set_text(
@@ -69,9 +78,30 @@ impl Fonts {
             Shaping::Advanced,
         );
         buffer.shape_until_scroll(system, false);
+        Some(buffer)
+    }
+
+    pub(crate) fn draw_clipped(
+        &mut self,
+        canvas: &mut PixmapMut<'_>,
+        at: Point,
+        text: &str,
+        size: f32,
+        rgb: [u8; 3],
+        clip: Option<IntRect>,
+    ) {
+        let Some(buffer) = self.shape(text, size) else {
+            return;
+        };
+        let Some((system, cache)) = &mut self.cache else {
+            return;
+        };
 
         let width = canvas.width() as i32;
         let height = canvas.height() as i32;
+        let [left, top, right, bottom] = clip.map_or([0, 0, width, height], |clip| {
+            [clip.left(), clip.top(), clip.right(), clip.bottom()]
+        });
         let pixels = canvas.data_mut();
 
         buffer.draw(
@@ -82,8 +112,8 @@ impl Fonts {
                 let x = x + at.x.round() as i32;
                 let y = y + at.y.round() as i32;
                 let alpha = u32::from(c.a());
-                for row in y.max(0)..(y + h as i32).min(height) {
-                    for col in x.max(0)..(x + w as i32).min(width) {
+                for row in y.max(top)..(y + h as i32).min(bottom) {
+                    for col in x.max(left)..(x + w as i32).min(right) {
                         let i = 4 * (row as usize * width as usize + col as usize);
                         for (dst, src) in pixels[i..i + 3].iter_mut().zip([c.r(), c.g(), c.b()]) {
                             *dst =

@@ -8,6 +8,7 @@ mod capture;
 mod controls;
 mod editor;
 mod fonts;
+mod icons;
 #[cfg(any(target_os = "linux", windows))]
 mod instance;
 mod model;

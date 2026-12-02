@@ -1,9 +1,9 @@
 use super::App;
 use crate::{
-    editor::Editor,
+    editor::HANDLE_RADIUS,
     model::Point,
     window::{
-        Action,
+        Action, PaletteAction,
         interaction_trace::{InputKind, InputTime},
     },
 };
@@ -12,6 +12,7 @@ use winit::{
     event::{ElementState, Ime, MouseButton, WindowEvent},
     event_loop::ActiveEventLoop,
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
+    window::CursorIcon,
 };
 
 impl App {
@@ -38,14 +39,33 @@ impl App {
             return Ok(());
         };
 
+        if key == &Key::Named(NamedKey::Escape) && editor.close_palette() {
+            self.redraw();
+            return Ok(());
+        }
+        if shortcut
+            && (event.physical_key == PhysicalKey::Code(KeyCode::KeyS)
+                || matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("s")))
+        {
+            return self.action(el, Action::Save);
+        }
+        let select_all = Key::Character("a".into());
+        let field_key = if shortcut && event.physical_key == PhysicalKey::Code(KeyCode::KeyA) {
+            &select_all
+        } else {
+            key
+        };
+        let typed = if shortcut {
+            None
+        } else {
+            event.text.as_deref()
+        };
+        if editor.hex_key(field_key, self.modifiers, typed) {
+            self.redraw();
+            return Ok(());
+        }
+
         match key {
-            Key::Character(c)
-                if shortcut
-                    && (c.eq_ignore_ascii_case("s")
-                        || event.physical_key == PhysicalKey::Code(KeyCode::KeyS)) =>
-            {
-                return self.action(el, Action::Save);
-            }
             Key::Character(c)
                 if shortcut
                     && (c.eq_ignore_ascii_case("z")
@@ -58,17 +78,13 @@ impl App {
             }
             Key::Named(NamedKey::Escape) => self.close(),
             Key::Named(NamedKey::Enter) if editor.typing() => editor.finish(),
-            Key::Named(NamedKey::Backspace) if editor.typing() => {
-                if let Some(text) = editor.text() {
-                    text.pop();
+            _ => {
+                if !editor.text_key(field_key, self.modifiers)
+                    && let Some(text) = typed
+                {
+                    editor.insert_text(text);
                 }
             }
-            _ if !shortcut => {
-                if let (Some(s), Some(t)) = (editor.text(), event.text.as_ref()) {
-                    s.extend(t.chars().filter(|c| !c.is_control()));
-                }
-            }
-            _ => {}
         }
 
         self.redraw();
@@ -100,27 +116,39 @@ impl App {
                 ..
             } => self.key(el, event)?,
             WindowEvent::Ime(Ime::Commit(s)) => {
-                if let Some(text) = self.editor.as_mut().and_then(Editor::text) {
-                    text.push_str(&s);
+                if let Some(editor) = &mut self.editor {
+                    if !editor.insert_hex(&s) {
+                        editor.insert_text(&s);
+                    }
                     self.redraw();
                 }
             }
 
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = Point::new(position.x as f32, position.y as f32);
-                if self.pressed
-                    && let Some(editor) = &mut self.editor
-                {
-                    let time = ui.trace.as_ref().map(|_| InputTime::now());
-                    let point = ui.view(editor).image(self.pointer);
-                    let changed = editor.motion(point);
-                    if let Some(trace) = &mut ui.trace
-                        && let Some(time) = time
-                    {
-                        trace.input(time, InputKind::Motion, point, changed);
+                if let Some(editor) = &mut self.editor {
+                    let view = ui.view(editor);
+                    let point = view.image(self.pointer);
+                    let radius = HANDLE_RADIUS * ui.window.scale_factor() as f32 / view.scale;
+                    match (!self.pressed).then(|| ui.hit(self.pointer)).flatten() {
+                        Some(Action::TextField | Action::Palette(PaletteAction::Hex)) => {
+                            ui.set_cursor(CursorIcon::Text)
+                        }
+                        Some(Action::Palette(PaletteAction::Shade)) => ui.set_pipette_cursor(el),
+                        Some(_) => ui.set_cursor(CursorIcon::Pointer),
+                        None => ui.set_cursor(editor.cursor(point, radius)),
                     }
-                    if changed {
-                        self.redraw();
+                    if self.pressed {
+                        let time = ui.trace.as_ref().map(|_| InputTime::now());
+                        let changed = editor.motion(point);
+                        if let Some(trace) = &mut ui.trace
+                            && let Some(time) = time
+                        {
+                            trace.input(time, InputKind::Motion, point, changed);
+                        }
+                        if changed {
+                            self.redraw();
+                        }
                     }
                 }
             }
@@ -138,13 +166,20 @@ impl App {
                 }
 
                 if let Some(editor) = &mut self.editor {
+                    if state == ElementState::Pressed && editor.close_palette() {
+                        self.redraw();
+                        return Ok(());
+                    }
                     let time = ui.trace.as_ref().map(|_| InputTime::now());
                     let view = ui.view(editor);
                     let point = view.image(self.pointer);
                     let had_selection = editor.rect.is_some();
 
                     let kind = if state == ElementState::Pressed {
-                        editor.press(point, 6. * ui.window.scale_factor() as f32 / view.scale);
+                        editor.press(
+                            point,
+                            HANDLE_RADIUS * ui.window.scale_factor() as f32 / view.scale,
+                        );
                         self.pressed = true;
                         Some(InputKind::Press)
                     } else if self.pressed {

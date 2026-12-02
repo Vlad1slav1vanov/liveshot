@@ -1,5 +1,5 @@
-use super::{ITEMS, icon_pixels};
-use crate::app::Event;
+use super::ITEMS;
+use crate::{app::Event, icons::png_rgba};
 pub(crate) use ::tray_icon::TrayIcon;
 use ::tray_icon::{
     Icon, TrayIconBuilder,
@@ -20,9 +20,18 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<TrayIcon> {
         }
     })));
 
-    Ok(TrayIconBuilder::new()
+    #[cfg(target_os = "macos")]
+    let image = include_bytes!("../../../assets/icons/tray-light.png");
+    #[cfg(target_os = "linux")]
+    let image = include_bytes!("../../../assets/icons/tray-dark.png");
+    let (rgba, width, height) = png_rgba(image)?;
+    let icon = Icon::from_rgba(rgba, width, height)?;
+    let tray = TrayIconBuilder::new()
         .with_tooltip("Liveshot")
-        .with_menu(Box::new(menu))
-        .with_icon(Icon::from_rgba(icon_pixels(), 32, 32)?)
-        .build()?)
+        .with_menu(Box::new(menu));
+    #[cfg(target_os = "macos")]
+    let tray = tray.with_icon_templated(icon);
+    #[cfg(target_os = "linux")]
+    let tray = tray.with_icon(icon);
+    Ok(tray.build()?)
 }

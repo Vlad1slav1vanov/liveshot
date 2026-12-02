@@ -296,21 +296,28 @@ impl Scenario {
         let anchor = Self::Select.start(mode);
         let corner = Self::Resize.start(mode);
         mouse.drag(anchor, corner)?;
-        let tool = |offset: f64| {
-            (
-                anchor.0 + (offset * scale).round() as i32,
-                corner.1 + (20. * scale).round() as i32,
-            )
-        };
         if self == Self::Resize {
-            return mouse.click(tool(35.));
+            return Ok(());
         }
+        let selection = tiny_skia::Rect::from_ltrb(
+            anchor.0 as f32,
+            anchor.1 as f32,
+            corner.0 as f32,
+            corner.1 as f32,
+        )
+        .context("invalid benchmark selection")?;
+        use crate::editor::Tool;
+        let tool = |tool| {
+            crate::window::tool_center(selection, mode.width, mode.height, scale as f32, tool)
+                .context("missing benchmark tool")
+        };
+        mouse.click(tool(Tool::Arrow)?)?;
         mouse.drag(self.point(mode, 0.23, 0.25), self.point(mode, 0.42, 0.28))?;
-        mouse.click(tool(170.))?;
+        mouse.click(tool(Tool::Box)?)?;
         mouse.drag(self.point(mode, 0.33, 0.52), self.point(mode, 0.46, 0.62))?;
         match self {
-            Self::Arrow => mouse.click(tool(110.)),
-            Self::Pen => mouse.click(tool(235.)),
+            Self::Arrow => mouse.click(tool(Tool::Arrow)?),
+            Self::Pen => mouse.click(tool(Tool::Pen)?),
             _ => Ok(()),
         }
     }

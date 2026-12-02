@@ -6,12 +6,12 @@ use crate::{
     settings::Settings,
     storage,
     window::{
-        Action, WindowUi,
+        Action, PaletteAction, WindowUi,
         interaction_trace::{Trace, ticks},
     },
 };
-use anyhow::{Context, Result};
-use std::time::Instant;
+use anyhow::{Context, Result, ensure};
+use std::{path::PathBuf, time::Instant};
 use winit::event_loop::ActiveEventLoop;
 
 impl App {
@@ -47,7 +47,7 @@ impl App {
             return;
         }
 
-        if self.settings.folder().is_none() {
+        if cmd == Command::Full && self.settings.folder().is_none() {
             self.notice(el, "Выберите папку для сохранения снимков".into());
             return;
         }
@@ -70,15 +70,19 @@ impl App {
         });
     }
 
-    fn save(&mut self, image: tiny_skia::Pixmap) {
+    fn save(&mut self, image: tiny_skia::Pixmap, selected: Option<(PathBuf, bool)>) {
         self.busy = true;
 
         let proxy = self.proxy.clone();
         let directory = self.settings.directory.clone();
 
         std::thread::spawn(move || {
-            let result =
-                Settings::destination(directory).and_then(|dir| storage::save(&dir, &image));
+            let result = match selected {
+                Some((path, replace)) => storage::save_selected(&path, replace, &image),
+                None => {
+                    Settings::destination(directory).and_then(|dir| storage::save(&dir, &image))
+                }
+            };
             let _ = proxy.send_event(Event::Saved(result));
         });
     }
@@ -93,7 +97,7 @@ impl App {
         let trace_started = self.trace_capture_started.take();
 
         match result {
-            Ok(Some(frame)) if cmd == Command::Full => self.save(frame.pixels),
+            Ok(Some(frame)) if cmd == Command::Full => self.save(frame.pixels, None),
             Ok(Some(frame)) => {
                 let editor = Editor::new(frame);
                 match WindowUi::new(el, Some(&editor)) {
@@ -103,23 +107,18 @@ impl App {
                         {
                             trace.capture_requested(started);
                         }
-                        ui.fonts.labels_deferred = true;
                         let window = ui.window.id();
                         let scale = ui.window.scale_factor() as f32;
                         let measured = ui.trace.is_some();
                         let proxy = self.proxy.clone();
-                        if std::thread::Builder::new()
+                        let _ = std::thread::Builder::new()
                             .name("liveshot-fonts".into())
                             .spawn(move || {
                                 let started = measured.then(ticks);
                                 let fonts = Box::new(WindowUi::preload_editor_fonts(scale));
                                 let timing = started.map(|started| (started, ticks()));
                                 let _ = proxy.send_event(Event::EditorFonts(window, fonts, timing));
-                            })
-                            .is_err()
-                        {
-                            ui.fonts.labels_deferred = false;
-                        }
+                            });
                         self.editor = Some(editor);
                         self.ui = Some(ui);
                         self.redraw();
@@ -149,13 +148,57 @@ impl App {
             Action::Command(cmd) => self.command(el, cmd, false),
             Action::Folder => self.choose_folder()?,
             Action::Key(index) => self.start_binding(index),
-            Action::Save => {
-                if let (Some(editor), Some(ui)) = (&mut self.editor, &mut self.ui)
+            #[cfg(windows)]
+            Action::Copy => {
+                if let (Some(editor), Some(ui)) = (&self.editor, &mut self.ui)
+                    && editor.selection_confirmed()
                     && let Some(image) = editor.export(&mut ui.fonts)
                 {
-                    self.save(image);
+                    match crate::controls::clipboard::copy(&ui.window, &image) {
+                        Ok(()) => self.close(),
+                        Err(error) => {
+                            self.notice(el, format!("Не удалось скопировать снимок. {error:#}"))
+                        }
+                    }
                 }
             }
+            Action::Close => self.close(),
+            Action::TextField => {
+                if let (Some(editor), Some(ui)) = (&mut self.editor, &mut self.ui)
+                    && let Some(index) = ui.text_index_at(self.pointer)
+                {
+                    editor.place_text_caret(index);
+                }
+            }
+            Action::Palette(part) => {
+                if let (Some(editor), Some(ui)) = (&mut self.editor, &mut self.ui) {
+                    match part {
+                        PaletteAction::Preset(index) => editor.choose_preset(index),
+                        PaletteAction::Hex => {
+                            if let Some(index) = ui.hex_index_at(self.pointer) {
+                                editor.focus_hex(index);
+                            }
+                        }
+                        PaletteAction::Hue | PaletteAction::Shade => {
+                            if let Some(bounds) = ui.hit_bounds(action) {
+                                let x = ((self.pointer.x.floor() - bounds.left())
+                                    / (bounds.width() - 1.).max(1.))
+                                .clamp(0., 1.);
+                                if part == PaletteAction::Hue {
+                                    editor.choose_gradient(Some(x), None);
+                                } else {
+                                    let y = ((self.pointer.y.floor() - bounds.top())
+                                        / (bounds.height() - 1.).max(1.))
+                                    .clamp(0., 1.);
+                                    editor.choose_gradient(None, Some((x, 1. - y)));
+                                }
+                            }
+                        }
+                        PaletteAction::Background => {}
+                    }
+                }
+            }
+            Action::Save => self.save_area()?,
             Action::Edit(edit) => {
                 if let Some(editor) = &mut self.editor {
                     editor.apply(edit);
@@ -165,6 +208,57 @@ impl App {
 
         self.redraw();
 
+        Ok(())
+    }
+
+    fn save_area(&mut self) -> Result<()> {
+        let (Some(editor), Some(ui)) = (&self.editor, &mut self.ui) else {
+            return Ok(());
+        };
+        if self.pressed || !editor.selection_confirmed() || editor.rect.is_none() {
+            return Ok(());
+        }
+        let mut dialog = rfd::FileDialog::new()
+            .set_parent(ui.window.as_ref())
+            .set_title("Сохранить снимок")
+            .add_filter("PNG", &["png"])
+            .set_file_name(storage::suggested_name()?);
+        let directory = self
+            .settings
+            .folder()
+            .filter(|path| path.is_dir())
+            .or_else(|| dirs::picture_dir().filter(|path| path.is_dir()));
+        if let Some(directory) = directory {
+            dialog = dialog.set_directory(directory);
+        }
+
+        self.busy = true;
+        let selected = dialog.save_file();
+        self.busy = false;
+        ui.window.focus_window();
+        let Some(mut path) = selected else {
+            return Ok(());
+        };
+
+        let exact_path = path.extension().is_some();
+        ensure!(
+            path.extension()
+                .is_none_or(|ext| ext.eq_ignore_ascii_case("png")),
+            "Укажите расширение PNG для файла {}",
+            path.display()
+        );
+        if !exact_path {
+            path.set_extension("png");
+        }
+        // The native dialog confirms replacement for the exact path it returned.
+        let replace = exact_path
+            && path
+                .try_exists()
+                .with_context(|| format!("Не удалось проверить {}", path.display()))?;
+        let image = editor
+            .export(&mut ui.fonts)
+            .context("Не удалось подготовить снимок")?;
+        self.save(image, Some((path, replace)));
         Ok(())
     }
 

@@ -37,6 +37,90 @@ fn selection_clips_resizes_and_exports_only_source_pixels() {
 }
 
 #[test]
+fn moving_a_selection_clamps_its_translation_and_keeps_its_size() {
+    let mut editor = editor();
+    editor.press(Point::new(40., 50.), 6.);
+    editor.release(Point::new(240., 150.));
+    let inside = Point::new(100., 100.);
+    assert_eq!(editor.cursor(inside, 6.), CursorIcon::Move);
+    editor.press(inside, 6.);
+    editor.motion(Point::new(200., 180.));
+    editor.release(Point::new(920., 720.));
+    assert_eq!(editor.rect, IntRect::from_xywh(500, 400, 200, 100));
+}
+
+#[test]
+fn middle_handle_resizes_one_edge_even_with_pen_selected() {
+    let mut editor = editor();
+    editor.press(Point::new(40., 50.), 6.);
+    editor.release(Point::new(240., 150.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    let handle = Point::new(240., 100.);
+    assert_eq!(editor.cursor(handle, 6.), CursorIcon::EwResize);
+    editor.press(handle, 6.);
+    editor.release(Point::new(350., 90.));
+    assert_eq!(editor.rect, IntRect::from_xywh(40, 50, 310, 100));
+    assert!(!editor.has_committed_marks());
+}
+
+#[test]
+fn a_tool_stays_active_for_repeated_strokes_until_clicked_again() {
+    let mut editor = editor();
+    editor.press(Point::new(30., 40.), 6.);
+    editor.release(Point::new(230., 140.));
+    let inside = Point::new(60., 80.);
+    assert_eq!(editor.cursor(inside, 6.), CursorIcon::Move);
+    editor.apply(EditAction::Tool(Tool::Arrow));
+    editor.press(inside, 6.);
+    editor.release(Point::new(110., 110.));
+    assert_eq!(editor.tool, Tool::Arrow);
+    editor.apply(EditAction::Tool(Tool::Pen));
+    assert_eq!(editor.tool, Tool::Pen);
+    editor.apply(EditAction::Tool(Tool::Pen));
+    assert_eq!(editor.cursor(inside, 6.), CursorIcon::Move);
+}
+
+#[test]
+fn palette_synchronizes_gradient_presets_and_hex_without_changing_previous_marks() {
+    use winit::keyboard::NamedKey;
+
+    let mut editor = editor();
+    editor.press(Point::new(30., 40.), 6.);
+    editor.release(Point::new(230., 140.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    editor.press(Point::new(60., 80.), 6.);
+    editor.release(Point::new(110., 110.));
+    editor.apply(EditAction::Color);
+
+    editor.choose_gradient(Some(2. / 3.), Some((1., 1.)));
+    assert_eq!(editor.palette.as_ref().unwrap().hex, "#0000FF");
+    editor.choose_preset(2);
+    assert_eq!(editor.palette.as_ref().unwrap().hex, "#2CC084");
+
+    let enter = Key::Named(NamedKey::Enter);
+    editor.focus_hex(0);
+    editor.insert_hex("#G");
+    assert!(editor.hex_key(&enter, ModifiersState::empty(), None));
+    assert!(editor.palette.as_ref().unwrap().invalid);
+    assert_eq!(editor.color(), PALETTE[2]);
+
+    let select = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    editor.hex_key(&Key::Character("a".into()), select, None);
+    editor.insert_hex("#2d7ff9");
+    editor.hex_key(&enter, ModifiersState::empty(), None);
+    assert_eq!(editor.palette.as_ref().unwrap().hex, "#2D7FF9");
+    editor.close_palette();
+    editor.press(Point::new(95., 100.), 6.);
+    editor.release(Point::new(95., 125.));
+    assert_eq!(editor.marks[0].rgb, PALETTE[0]);
+    assert_eq!(editor.marks[1].rgb, [45, 127, 249]);
+}
+
+#[test]
 fn corrected_cyrillic_text_matches_preview_at_export_coordinates() {
     let mut e = editor();
     let mut fonts = Fonts::default();
@@ -46,10 +130,12 @@ fn corrected_cyrillic_text_matches_preview_at_export_coordinates() {
     e.apply(EditAction::Tool(Tool::Text));
     e.press(Point::new(49., 61.), 4.);
 
-    let caption = e.text().unwrap();
-    caption.push_str("Снимок 41");
-    caption.pop();
-    caption.push('2');
+    e.insert_text("Снимок 41");
+    e.text_key(
+        &Key::Named(winit::keyboard::NamedKey::Backspace),
+        ModifiersState::empty(),
+    );
+    e.insert_text("2");
 
     let mut preview = e.frame.pixels.clone();
     e.draw_marks(&mut preview, &mut fonts, Transform::identity());
@@ -96,13 +182,15 @@ fn switching_tools_commits_the_draft_and_keeps_its_style() {
     editor.release(Point::new(100., 100.));
 
     editor.apply(EditAction::Color);
+    editor.choose_preset(1);
     editor.apply(EditAction::Width);
     editor.apply(EditAction::Tool(Tool::Text));
     editor.press(Point::new(10., 10.), 4.);
-    editor.text().unwrap().push_str("Текст");
+    editor.insert_text("Текст");
 
     editor.apply(EditAction::Tool(Tool::Pen));
     editor.apply(EditAction::Color);
+    editor.choose_preset(2);
     editor.apply(EditAction::Width);
 
     let [caption] = editor.marks.as_slice() else {
@@ -122,7 +210,7 @@ fn pen_keeps_intermediate_motion_and_the_release_point() {
     editor.release(Point::new(100., 100.));
     editor.apply(EditAction::Tool(Tool::Pen));
 
-    let start = Point::new(20., 25.);
+    let start = Point::new(25., 30.);
     let middle = Point::new(40., 53.);
     let another = Point::new(95., 35.);
     let last = Point::new(100., 30.);
@@ -144,7 +232,7 @@ fn cancelling_a_pen_before_its_next_frame_discards_the_in_flight_gesture() {
     editor.press(Point::new(15., 20.), 6.);
     editor.release(Point::new(80., 90.));
     editor.apply(EditAction::Tool(Tool::Pen));
-    editor.press(Point::new(20., 25.), 6.);
+    editor.press(Point::new(25., 30.), 6.);
     editor.motion(Point::new(40., 53.));
     editor.cancel_draft();
     assert!(!editor.motion(Point::new(65., 55.)));

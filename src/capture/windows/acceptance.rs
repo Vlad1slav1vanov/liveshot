@@ -157,6 +157,7 @@ fn verify_editor_flow(el: &ActiveEventLoop) -> Result<()> {
         "Incorrect physical selection after resize"
     );
 
+    editor.apply(EditAction::Tool(Tool::Arrow));
     editor.press(Point::new(130., 151.), 6.);
     editor.motion(Point::new(220., 151.));
     ui.present_editor(&editor, "")?;

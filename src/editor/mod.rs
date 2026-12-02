@@ -1,19 +1,30 @@
 mod annotation;
+mod line_edit;
+mod palette;
+mod selection;
 mod view;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use annotation::Tool;
+pub(crate) use annotation::{PALETTE, Tool};
+pub(crate) use line_edit::LineEdit;
+pub(crate) use palette::{Palette, hue_rgb, shade_rgb};
+pub(crate) use selection::{HANDLE_RADIUS, Handle};
 pub(crate) use view::View;
 
-use self::annotation::{Mark, PALETTE, Shape};
+use self::annotation::{Mark, Shape};
+use self::selection::{Gesture, contains};
 use crate::{
     fonts::Fonts,
-    model::{Capture, Point, selection},
+    model::{Capture, Point},
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use tiny_skia::{IntRect, Pixmap, PixmapMut, Rect, Transform};
+use winit::{
+    keyboard::{Key, ModifiersState},
+    window::CursorIcon,
+};
 
 fn next_preview_revision() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -41,15 +52,18 @@ pub enum EditAction {
 pub struct Editor {
     pub frame: Capture,
     pub rect: Option<IntRect>,
+    selection_confirmed: bool,
     pub tool: Tool,
-    color: usize,
+    color: [u8; 3],
+    pub(crate) palette: Option<Palette>,
     pub width: f32,
     marks: Vec<Mark>,
     committed_revision: u64,
     appended_to_revision: Option<u64>,
     draft: Option<Mark>,
     draft_revision: u64,
-    anchor: Option<Point>,
+    text_edit: LineEdit,
+    gesture: Option<Gesture>,
 }
 
 impl Editor {
@@ -63,30 +77,41 @@ impl Editor {
         Self {
             frame,
             rect,
-            tool: if rect.is_some() {
-                Tool::Arrow
-            } else {
-                Tool::Select
-            },
-            color: 0,
+            selection_confirmed: rect.is_some(),
+            tool: Tool::Select,
+            color: PALETTE[0],
+            palette: None,
             width: 3.,
             marks: vec![],
             committed_revision: next_preview_revision(),
             appended_to_revision: None,
             draft: None,
             draft_revision: 0,
-            anchor: None,
+            text_edit: LineEdit::default(),
+            gesture: None,
         }
     }
 
     pub fn apply(&mut self, action: EditAction) {
+        if action != EditAction::Color {
+            self.close_palette();
+        }
         match action {
             EditAction::Tool(tool) => {
                 self.finish();
-                self.tool = tool;
+                self.tool = if self.tool == tool {
+                    Tool::Select
+                } else {
+                    tool
+                };
             }
             EditAction::Undo => self.undo(),
-            EditAction::Color => self.color = (self.color + 1) % PALETTE.len(),
+            EditAction::Color => {
+                self.finish();
+                if !self.close_palette() {
+                    self.palette = Some(Palette::new(self.color));
+                }
+            }
             EditAction::Width => {
                 self.width = match self.width as u32 {
                     2 => 3.,
@@ -100,40 +125,31 @@ impl Editor {
 
     pub fn press(&mut self, p: Point, tolerance: f32) {
         self.finish();
+        self.gesture = None;
 
-        // Border dragging resizes the crop while preserving its opposite edge.
-        if self.tool == Tool::Select || self.rect.is_none() {
-            let mut anchor = p;
-            if let Some(rect) = self.rect {
-                let (l, r, t, b) = (
-                    rect.left() as f32,
-                    rect.right() as f32,
-                    rect.top() as f32,
-                    rect.bottom() as f32,
-                );
-                for (corner, opposite) in [
-                    (Point::new(l, t), Point::new(r, b)),
-                    (Point::new(l, b), Point::new(r, t)),
-                    (Point::new(r, t), Point::new(l, b)),
-                    (Point::new(r, b), Point::new(l, t)),
-                ] {
-                    if (p.x - corner.x).abs() <= tolerance && (p.y - corner.y).abs() <= tolerance {
-                        anchor = opposite;
-                        break;
-                    }
-                }
-            }
-            self.anchor = Some(anchor);
+        let Some(rect) = self.rect else {
+            self.gesture = Some(Gesture::Create(p));
+            return;
+        };
+        if let Some(handle) = Handle::pick(rect, p, tolerance) {
+            self.gesture = Some(Gesture::Resize {
+                rect,
+                start: p,
+                handle,
+            });
+            return;
+        }
+        let inside = contains(rect, p);
+        if self.tool == Tool::Select {
+            self.gesture = Some(if inside {
+                Gesture::Move { rect, start: p }
+            } else {
+                Gesture::Create(p)
+            });
             self.motion(p);
             return;
         }
-
-        let Some(r) = self.rect else { return };
-        if p.x < r.left() as f32
-            || p.x >= r.right() as f32
-            || p.y < r.top() as f32
-            || p.y >= r.bottom() as f32
-        {
+        if !inside {
             return;
         }
 
@@ -150,12 +166,35 @@ impl Editor {
             rgb: self.color(),
             width: self.width,
         });
+        self.text_edit = LineEdit::default();
+        self.gesture = Some(Gesture::Draw);
         self.draft_revision = self.draft_revision.wrapping_add(1);
     }
 
+    pub fn cursor(&self, point: Point, radius: f32) -> CursorIcon {
+        match self.gesture {
+            Some(Gesture::Move { .. }) => return CursorIcon::Move,
+            Some(Gesture::Resize { handle, .. }) => return handle.cursor(),
+            Some(_) => return CursorIcon::Crosshair,
+            None => {}
+        }
+        if let Some(rect) = self.rect {
+            if let Some(handle) = Handle::pick(rect, point, radius) {
+                return handle.cursor();
+            }
+            if self.tool == Tool::Select && contains(rect, point) {
+                return CursorIcon::Move;
+            }
+        }
+        CursorIcon::Crosshair
+    }
+
     pub fn motion(&mut self, p: Point) -> bool {
-        if let Some(a) = self.anchor {
-            let rect = selection(a, p, self.frame.pixels.width(), self.frame.pixels.height());
+        let Some(gesture) = self.gesture else {
+            return false;
+        };
+        if !matches!(gesture, Gesture::Draw) {
+            let rect = gesture.selection(p, self.frame.pixels.width(), self.frame.pixels.height());
             let changed = self.rect != rect;
             self.rect = rect;
             return changed;
@@ -185,26 +224,60 @@ impl Editor {
 
     pub fn release(&mut self, p: Point) {
         self.motion(p);
-        if self.anchor.take().is_some() && self.rect.is_some() {
-            self.tool = Tool::Arrow;
+        if matches!(self.gesture, Some(Gesture::Create(_))) && self.rect.is_some() {
+            self.selection_confirmed = true;
         }
+        self.gesture = None;
 
         if !self.typing() {
             self.finish();
         }
     }
 
+    pub fn selection_confirmed(&self) -> bool {
+        self.selection_confirmed
+    }
+
     pub fn typing(&self) -> bool {
         matches!(self.draft.as_ref().map(|m| &m.shape), Some(Shape::Text(..)))
     }
 
-    pub fn text(&mut self) -> Option<&mut String> {
-        match &mut self.draft.as_mut()?.shape {
-            Shape::Text(_, s) => {
-                self.draft_revision = self.draft_revision.wrapping_add(1);
-                Some(s)
-            }
-            _ => None,
+    pub(crate) fn text_field(&self) -> Option<(Point, &str, LineEdit, f32)> {
+        let draft = self.draft.as_ref()?;
+        let Shape::Text(point, text) = &draft.shape else {
+            return None;
+        };
+        Some((*point, text, self.text_edit, 16. + draft.width * 2.))
+    }
+
+    pub(crate) fn text_key(&mut self, key: &Key, modifiers: ModifiersState) -> bool {
+        let Some(Mark {
+            shape: Shape::Text(_, text),
+            ..
+        }) = &mut self.draft
+        else {
+            return false;
+        };
+        self.text_edit.key(text, key, modifiers)
+    }
+
+    pub(crate) fn insert_text(&mut self, input: &str) {
+        if let Some(Mark {
+            shape: Shape::Text(_, text),
+            ..
+        }) = &mut self.draft
+        {
+            self.text_edit.insert(text, input);
+            self.draft_revision = self.draft_revision.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn place_text_caret(&mut self, index: usize) {
+        if self
+            .text_field()
+            .is_some_and(|(_, text, ..)| text.is_char_boundary(index))
+        {
+            self.text_edit = LineEdit::at(index);
         }
     }
 
@@ -226,7 +299,63 @@ impl Editor {
     }
 
     pub fn color(&self) -> [u8; 3] {
-        PALETTE[self.color]
+        self.color
+    }
+
+    pub(crate) fn close_palette(&mut self) -> bool {
+        self.palette.take().is_some()
+    }
+
+    pub(crate) fn choose_preset(&mut self, index: usize) {
+        if let Some(palette) = &mut self.palette
+            && let Some(&rgb) = PALETTE.get(index)
+        {
+            *palette = Palette::new(rgb);
+            self.color = rgb;
+        }
+    }
+
+    pub(crate) fn choose_gradient(&mut self, hue: Option<f32>, shade: Option<(f32, f32)>) {
+        if let Some(palette) = &mut self.palette {
+            self.color = palette.choose_gradient(hue, shade);
+        }
+    }
+
+    pub(crate) fn focus_hex(&mut self, index: usize) {
+        if let Some(palette) = &mut self.palette {
+            palette.focus_hex(index);
+        }
+    }
+
+    pub(crate) fn hex_key(
+        &mut self,
+        key: &Key,
+        modifiers: ModifiersState,
+        text: Option<&str>,
+    ) -> bool {
+        let Some(palette) = self
+            .palette
+            .as_mut()
+            .filter(|palette| palette.edit.is_some())
+        else {
+            return false;
+        };
+        if let Some(rgb) = palette.key(key, modifiers, text) {
+            self.color = rgb;
+        }
+        true
+    }
+
+    pub(crate) fn insert_hex(&mut self, text: &str) -> bool {
+        let Some(palette) = self
+            .palette
+            .as_mut()
+            .filter(|palette| palette.edit.is_some())
+        else {
+            return false;
+        };
+        palette.insert(text);
+        true
     }
 
     pub fn cancel_draft(&mut self) {
@@ -292,9 +421,7 @@ impl Editor {
         self.draw_draft(&mut canvas.as_mut(), fonts, transform, (0, 0));
     }
 
-    pub fn export(&mut self, fonts: &mut Fonts) -> Option<Pixmap> {
-        self.finish();
-
+    pub fn export(&self, fonts: &mut Fonts) -> Option<Pixmap> {
         let r = self.rect?;
         let mut image = self.frame.pixels.clone_rect(r)?;
 

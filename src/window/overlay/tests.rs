@@ -119,6 +119,26 @@ fn the_first_selection_reuses_the_dimmed_frame() {
 }
 
 #[test]
+fn size_badge_uses_source_pixels_and_stays_visible_at_the_top_edge() {
+    let mut editor = editor();
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(710, 391).unwrap();
+    let mut fonts = Fonts::default();
+    editor.press(Point::new(100., 0.), 6.);
+    editor.motion(Point::new(600., 200.));
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.5);
+    let layout = preview.layout.as_ref().unwrap();
+    let size = layout.size.as_ref().unwrap();
+    assert_eq!(size.text, "500 × 200");
+    assert!(layout.window.to_rect().intersect(&size.bounds) == Some(size.bounds));
+    assert!(layout.handles.iter().all(Option::is_some));
+    editor.release(Point::new(600., 200.));
+    editor.press(Point::new(180., 50.), 6.);
+    editor.motion(Point::new(190., 60.));
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.5);
+}
+
+#[test]
 fn toolbar_hits_follow_the_toolbar_to_the_other_side_of_the_selection() {
     let mut editor = editor();
     let mut preview = Preview::default();
@@ -127,12 +147,22 @@ fn toolbar_hits_follow_the_toolbar_to_the_other_side_of_the_selection() {
     editor.press(Point::new(100., 100.), 6.);
     editor.motion(Point::new(530., 320.));
     compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    assert_eq!(preview.buttons().count(), 0);
+    editor.release(Point::new(530., 320.));
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
     let before = preview
         .buttons()
         .find(|button| button.action == Action::Save)
         .unwrap()
         .bounds;
+    let tools: Vec<_> = preview
+        .buttons()
+        .filter(|b| matches!(b.action, Action::Edit(_)))
+        .collect();
+    assert!(tools.iter().all(|b| b.bounds.left() > 530.));
+    assert_eq!(tools.last().unwrap().bounds.bottom(), 320.);
 
+    editor.press(Point::new(530., 320.), 6.);
     editor.motion(Point::new(530., 470.));
     assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.).full);
     let after = preview
@@ -164,8 +194,10 @@ fn draft_patches_match_full_paint_when_drawing_and_cancelling() {
         let mut fonts = Fonts::default();
         editor.press(Point::new(45., 32.), 6.);
         editor.release(Point::new(776., 438.));
+        editor.apply(EditAction::Tool(Tool::Arrow));
         editor.press(Point::new(125., 130.), 6.);
         editor.release(Point::new(225., 195.));
+        editor.apply(EditAction::Tool(Tool::Select));
         compare(&mut preview, &mut canvas, &mut fonts, &editor, scale);
 
         for tool in [Tool::Arrow, Tool::Box, Tool::Pen] {
@@ -193,6 +225,7 @@ fn release_updates_the_changed_mark_over_committed_annotations() {
     let mut fonts = Fonts::default();
     editor.press(Point::new(45., 32.), 6.);
     editor.release(Point::new(776., 438.));
+    editor.apply(EditAction::Tool(Tool::Arrow));
     for (a, b) in [
         (Point::new(130., 190.), Point::new(190., 240.)),
         (Point::new(245., 330.), Point::new(420., 160.)),
@@ -200,6 +233,7 @@ fn release_updates_the_changed_mark_over_committed_annotations() {
         editor.press(a, 6.);
         editor.release(b);
     }
+    editor.apply(EditAction::Tool(Tool::Select));
     compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
 
     for tool in [Tool::Arrow, Tool::Box, Tool::Pen] {
@@ -213,6 +247,123 @@ fn release_updates_the_changed_mark_over_committed_annotations() {
         editor.undo();
         assert!(compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.).full);
     }
+}
+
+#[test]
+fn moving_the_crop_clips_marks_and_reveals_them_at_their_original_coordinates() {
+    let mut editor = editor();
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    let mut fonts = Fonts::default();
+    editor.press(Point::new(90., 90.), 6.);
+    editor.release(Point::new(320., 290.));
+    editor.apply(EditAction::Tool(Tool::Arrow));
+    editor.press(Point::new(150., 165.), 6.);
+    editor.release(Point::new(280., 165.));
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    let marked = canvas.pixel(249, 165).unwrap();
+    assert_ne!(marked, editor.frame.pixels.pixel(249, 165).unwrap());
+
+    editor.apply(EditAction::Tool(Tool::Select));
+    editor.press(Point::new(195., 200.), 6.);
+    editor.motion(Point::new(335., 200.));
+    assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.).full);
+    assert_eq!(
+        canvas.pixel(249, 165),
+        editor.export(&mut fonts).unwrap().pixel(19, 75)
+    );
+    let channels = |p: tiny_skia::PremultipliedColorU8| [p.red(), p.green(), p.blue(), p.alpha()];
+    let mut expected = channels(editor.frame.pixels.pixel(159, 165).unwrap());
+    shade_pixels(&mut expected);
+    assert_eq!(channels(canvas.pixel(159, 165).unwrap()), expected);
+
+    editor.motion(Point::new(430., 200.));
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    assert_ne!(canvas.pixel(249, 165).unwrap(), marked);
+    editor.release(Point::new(195., 200.));
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    assert_eq!(canvas.pixel(249, 165).unwrap(), marked);
+    editor.undo();
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    assert_eq!(canvas.pixel(249, 165), editor.frame.pixels.pixel(249, 165));
+}
+
+#[test]
+fn the_caption_field_is_removed_on_commit_and_cancel() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+    let mut editor = editor();
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    let mut fonts = Fonts::default();
+    editor.press(Point::new(60., 70.), 6.);
+    editor.release(Point::new(500., 380.));
+    editor.apply(EditAction::Tool(Tool::Text));
+    let point = Point::new(100., 130.);
+    editor.press(point, 6.);
+    editor.release(point);
+    editor.insert_text("Снимок 42");
+    editor.text_key(&Key::Named(NamedKey::ArrowLeft), ModifiersState::empty());
+    editor.text_key(&Key::Named(NamedKey::Backspace), ModifiersState::empty());
+    editor.insert_text("3");
+    assert_eq!(editor.text_field().unwrap().1, "Снимок 32");
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    let field = preview
+        .layout
+        .as_ref()
+        .unwrap()
+        .text
+        .as_ref()
+        .unwrap()
+        .bounds;
+    let frame_pixel = (field.left() as u32, field.top() as u32);
+    let field_color = canvas.pixel(frame_pixel.0, frame_pixel.1);
+    editor.finish();
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    assert!(preview.layout.as_ref().unwrap().text.is_none());
+    let exported = editor.export(&mut fonts).unwrap();
+    assert_eq!(exported.pixel(65, 75), canvas.pixel(125, 145));
+    assert_ne!(canvas.pixel(frame_pixel.0, frame_pixel.1), field_color);
+
+    let at = Point::new(120., 220.);
+    editor.press(at, 6.);
+    editor.release(at);
+    editor.insert_text("Черновик");
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    editor.cancel_draft();
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    assert!(preview.layout.as_ref().unwrap().text.is_none());
+    assert_eq!(editor.export(&mut fonts).unwrap(), exported);
+}
+
+#[test]
+fn palette_targets_follow_the_visible_picker_and_close_without_leaving_pixels() {
+    use crate::window::PaletteAction;
+
+    let mut editor = editor();
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    let mut fonts = Fonts::default();
+    editor.press(Point::new(140., 70.), 6.);
+    editor.release(Point::new(720., 380.));
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25);
+    editor.apply(EditAction::Color);
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25);
+    let palette = preview.layout.as_ref().unwrap().palette.as_ref().unwrap();
+    let hits: Vec<_> = palette.hits().collect();
+    let action = Action::Palette(PaletteAction::Hex);
+    let (hex, _) = hits
+        .iter()
+        .find(|(_, candidate)| *candidate == action)
+        .unwrap();
+    assert_eq!(
+        hit(&hits, Point::new(hex.left() + 2., hex.top() + 2.)),
+        Some(action)
+    );
+    editor.choose_gradient(None, Some((0.3, 0.6)));
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25);
+    editor.close_palette();
+    assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25).full);
 }
 
 #[test]

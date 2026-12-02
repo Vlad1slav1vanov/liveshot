@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--target", help="Rust target triple (defaults to host)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    icons = root / "assets/icons"
     os.chdir(root)
     metadata = json.loads(output("cargo", "metadata", "--no-deps", "--format-version", "1"))
     package = next(p for p in metadata["packages"] if p["name"] == "liveshot")
@@ -49,11 +50,14 @@ def main():
             app = stage / "Liveshot.app"
             contents = app / "Contents"
             (contents / "MacOS").mkdir(parents=True)
+            (contents / "Resources").mkdir()
             shutil.copy2(binary, contents / "MacOS" / "liveshot")
+            shutil.copy2(icons / "liveshot.icns", contents / "Resources")
             with (contents / "Info.plist").open("wb") as stream:
                 plistlib.dump(dict(CFBundleName="Liveshot", CFBundleDisplayName="Liveshot",
                                    CFBundleExecutable="liveshot", CFBundlePackageType="APPL",
                                    CFBundleIdentifier="io.github.Vlad1slav1vanov.Liveshot",
+                                   CFBundleIconFile="liveshot.icns",
                                    CFBundleVersion=package["version"],
                                    CFBundleShortVersionString=package["version"],
                                    LSMinimumSystemVersion="14.0", LSUIElement=True), stream)
@@ -70,6 +74,8 @@ def main():
             with tarfile.open(archive, "w:gz") as out:
                 out.add(binary, "bin/liveshot")
                 out.add(entry, "share/applications/" + entry.name)
+                out.add(icons / "liveshot.png",
+                        f"share/icons/hicolor/256x256/apps/{entry.stem}.png")
     print(archive)
 
 

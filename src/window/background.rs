@@ -21,6 +21,7 @@ pub(super) enum BackgroundUpdate {
 #[derive(Default)]
 pub(super) struct Background {
     key: Option<Key>,
+    source: Option<Pixmap>,
     image: Option<Pixmap>,
 }
 
@@ -61,30 +62,46 @@ impl Background {
 
         let source = &editor.frame.pixels;
         let unscaled = size == (source.width(), source.height());
-        if unscaled && !editor.has_committed_marks() {
-            self.image = None;
+        if unscaled {
+            self.source = None;
         } else {
-            if self.image.as_ref().map(|p| (p.width(), p.height())) != Some(size) {
-                self.image = Some(Pixmap::new(size.0, size.1).context("Window is too large")?);
-            }
-            if let Some(image) = &mut self.image {
-                let transform = view.transform();
-                if unscaled {
-                    image.data_mut().copy_from_slice(source.data());
-                } else {
-                    image.fill(Color::from_rgba8(20, 23, 26, 255));
-                    image.draw_pixmap(0, 0, source.as_ref(), &Default::default(), transform, None);
-                }
-                editor.draw_committed(image, fonts, transform);
-            }
+            let scaled = prepare_pixmap(&mut self.source, size)?;
+            scaled.fill(Color::from_rgba8(20, 23, 26, 255));
+            scaled.draw_pixmap(
+                0,
+                0,
+                source.as_ref(),
+                &Default::default(),
+                view.transform(),
+                None,
+            );
+        }
+        if editor.has_committed_marks() {
+            let base = self.source.as_ref().unwrap_or(source);
+            let image = prepare_pixmap(&mut self.image, size)?;
+            image.data_mut().copy_from_slice(base.data());
+            editor.draw_committed(image, fonts, view.transform());
+        } else {
+            self.image = None;
         }
         self.key = Some(key);
         Ok(BackgroundUpdate::Rebuilt)
     }
 
     pub(super) fn image<'a>(&'a self, editor: &'a Editor) -> &'a Pixmap {
-        self.image.as_ref().unwrap_or(&editor.frame.pixels)
+        self.image.as_ref().unwrap_or_else(|| self.source(editor))
     }
+
+    pub(super) fn source<'a>(&'a self, editor: &'a Editor) -> &'a Pixmap {
+        self.source.as_ref().unwrap_or(&editor.frame.pixels)
+    }
+}
+
+fn prepare_pixmap(slot: &mut Option<Pixmap>, size: (u32, u32)) -> Result<&mut Pixmap> {
+    if slot.as_ref().map(|p| (p.width(), p.height())) != Some(size) {
+        *slot = Pixmap::new(size.0, size.1);
+    }
+    slot.as_mut().context("Window is too large")
 }
 
 #[cfg(test)]
