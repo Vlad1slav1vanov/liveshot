@@ -1,4 +1,4 @@
-use super::{Action, WindowUi};
+use super::WindowUi;
 use crate::model::Point;
 use tiny_skia::{Color, LineJoin, Paint, PathBuilder, Pixmap, PixmapMut, Rect, Stroke, Transform};
 use winit::window::{CustomCursor, CustomCursorSource};
@@ -54,6 +54,19 @@ pub(super) fn pipette() -> Option<CustomCursorSource> {
     CustomCursor::from_rgba(image.take(), 24, 24, 3, 20).ok()
 }
 
+pub(super) fn rgb([r, g, b]: [u8; 3]) -> Color {
+    Color::from_rgba8(r, g, b, 255)
+}
+
+pub(super) fn outline(rect: Rect, stroke: f32) -> [Option<Rect>; 4] {
+    [
+        Rect::from_xywh(rect.left(), rect.top(), rect.width(), stroke),
+        Rect::from_xywh(rect.left(), rect.bottom() - stroke, rect.width(), stroke),
+        Rect::from_xywh(rect.left(), rect.top(), stroke, rect.height()),
+        Rect::from_xywh(rect.right() - stroke, rect.top(), stroke, rect.height()),
+    ]
+}
+
 pub(super) fn fill_rect(canvas: &mut PixmapMut<'_>, rect: Rect, color: Color) {
     // Panel backgrounds and the one-pixel selection border are axis-aligned.
     let mut paint = Paint {
@@ -74,24 +87,6 @@ impl WindowUi {
             size * s,
             color,
         );
-    }
-
-    pub(super) fn button(
-        &mut self,
-        [x, y, width, height]: [f32; 4],
-        label: &str,
-        action: Action,
-        bg: [u8; 3],
-    ) {
-        let scale = self.scale();
-        let Some(bounds) = Rect::from_xywh(x * scale, y * scale, width * scale, height * scale)
-        else {
-            return;
-        };
-
-        self.fill(Some(bounds), Color::from_rgba8(bg[0], bg[1], bg[2], 255));
-        self.label(x + 8., y + (height - 18.) / 2., label, 14., LIGHT);
-        self.hits.push((bounds, action));
     }
 
     pub(super) fn fill(&mut self, rect: Option<Rect>, color: Color) {

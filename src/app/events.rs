@@ -5,9 +5,11 @@ use crate::{
     model::{Capture, Command},
 };
 use anyhow::Result;
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Instant};
 use winit::{
-    application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop,
+    application::ApplicationHandler,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, ControlFlow},
     window::WindowId,
 };
 
@@ -109,6 +111,18 @@ impl ApplicationHandler<Event> for App {
             #[cfg(target_os = "linux")]
             Event::Notice(msg) => self.notice(el, msg),
         }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        let mut update = self.ui.as_mut().and_then(|ui| ui.control_update_at);
+        if update.is_some_and(|at| Instant::now() >= at) {
+            if let Some(ui) = &mut self.ui {
+                ui.control_update_at = None;
+            }
+            self.redraw();
+            update = None;
+        }
+        el.set_control_flow(update.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

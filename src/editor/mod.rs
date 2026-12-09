@@ -234,6 +234,17 @@ impl Editor {
         }
     }
 
+    pub(crate) fn cancel_gesture(&mut self) {
+        match self.gesture.take() {
+            Some(Gesture::Draw) => self.cancel_draft(),
+            Some(Gesture::Move { rect, .. } | Gesture::Resize { rect, .. }) => {
+                self.rect = Some(rect);
+            }
+            Some(Gesture::Create(_)) if !self.selection_confirmed => self.rect = None,
+            _ => {}
+        }
+    }
+
     pub fn selection_confirmed(&self) -> bool {
         self.selection_confirmed
     }
@@ -289,6 +300,10 @@ impl Editor {
             self.appended_to_revision = Some(self.committed_revision);
             self.committed_revision = next_preview_revision();
         }
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        self.draft.is_some() || !self.marks.is_empty()
     }
 
     pub fn undo(&mut self) {

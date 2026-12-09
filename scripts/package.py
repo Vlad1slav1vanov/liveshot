@@ -22,6 +22,10 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     icons = root / "assets/icons"
+    notices = {
+        "LICENSE-LUCIDE.txt": root / "assets/lucide/LICENSE",
+        "LICENSE-FEATHER.txt": root / "assets/lucide/LICENSE-Feather",
+    }
     os.chdir(root)
     metadata = json.loads(output("cargo", "metadata", "--no-deps", "--format-version", "1"))
     package = next(p for p in metadata["packages"] if p["name"] == "liveshot")
@@ -53,6 +57,8 @@ def main():
             (contents / "Resources").mkdir()
             shutil.copy2(binary, contents / "MacOS" / "liveshot")
             shutil.copy2(icons / "liveshot.icns", contents / "Resources")
+            for name, source in notices.items():
+                shutil.copy2(source, contents / "Resources" / name)
             with (contents / "Info.plist").open("wb") as stream:
                 plistlib.dump(dict(CFBundleName="Liveshot", CFBundleDisplayName="Liveshot",
                                    CFBundleExecutable="liveshot", CFBundlePackageType="APPL",
@@ -68,11 +74,15 @@ def main():
             archive = dist / (stem + ".zip")
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
                 out.write(binary, "liveshot.exe")
+                for name, source in notices.items():
+                    out.write(source, name)
         else:
             archive = dist / (stem + ".tar.gz")
             entry = root / "packaging/io.github.Vlad1slav1vanov.Liveshot.desktop"
             with tarfile.open(archive, "w:gz") as out:
                 out.add(binary, "bin/liveshot")
+                for name, source in notices.items():
+                    out.add(source, f"share/doc/liveshot/{name}")
                 out.add(entry, "share/applications/" + entry.name)
                 out.add(icons / "liveshot.png",
                         f"share/icons/hicolor/256x256/apps/{entry.stem}.png")

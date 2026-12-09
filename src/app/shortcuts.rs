@@ -1,7 +1,11 @@
 use super::App;
 #[cfg(target_os = "linux")]
 use crate::{capture, portals};
-use crate::{controls::NativeKeys, model::Command};
+use crate::{
+    controls::{BindingConflict, NativeKeys},
+    model::Command,
+    window::Action,
+};
 use anyhow::{Context, Result};
 use winit::{
     event::KeyEvent,
@@ -54,7 +58,7 @@ impl App {
             if command == [Command::Area, Command::Full][recording.index] {
                 self.cancel_binding();
             } else {
-                self.notice(el, "Это сочетание уже назначено другой команде".into());
+                self.show_binding_conflict(recording.index);
             }
             return;
         }
@@ -65,7 +69,10 @@ impl App {
     pub(super) fn start_binding(&mut self, index: usize) {
         if self.keys.is_some() {
             self.recording = Some(ShortcutEdit { index, typed: None });
-            self.notice = "Enter — ввести название сочетания. Esc — отменить.".into();
+            self.binding_error = None;
+            if let Some(ui) = &mut self.ui {
+                ui.focus_control(Action::Key(index));
+            }
         }
 
         #[cfg(target_os = "linux")]
@@ -74,9 +81,14 @@ impl App {
         }
     }
 
-    fn cancel_binding(&mut self) {
+    pub(super) fn cancel_binding(&mut self) {
         self.recording = None;
-        self.notice.clear();
+        self.binding_error = None;
+        self.redraw();
+    }
+
+    fn show_binding_conflict(&mut self, index: usize) {
+        self.binding_error = Some((index, BindingConflict.to_string()));
         self.redraw();
     }
 
@@ -86,8 +98,13 @@ impl App {
             .as_mut()
             .context("Глобальные сочетания недоступны")?;
 
-        keys.bind(i, &value)
-            .context("Не удалось назначить сочетание")?;
+        if let Err(error) = keys.bind(i, &value) {
+            if error.is::<BindingConflict>() {
+                self.show_binding_conflict(i);
+                return Ok(());
+            }
+            return Err(error.context("Не удалось назначить сочетание"));
+        }
 
         let mut next = self.settings.clone();
         if i == 0 {
@@ -125,7 +142,7 @@ impl App {
             }
 
             recording.typed = Some(String::new());
-            self.notice = "Введите, например, Ctrl+Alt+F8 и нажмите Enter.".into();
+            self.binding_error = None;
             self.redraw();
             return Ok(());
         }

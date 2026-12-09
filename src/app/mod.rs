@@ -65,6 +65,7 @@ struct App {
     portal: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     labels: [String; 2],
     recording: Option<ShortcutEdit>,
+    binding_error: Option<(usize, String)>,
 
     settings: Settings,
     config: PathBuf,
@@ -98,6 +99,7 @@ impl App {
             portal: None,
             labels: ["Не назначено".into(), "Не назначено".into()],
             recording: None,
+            binding_error: None,
             settings,
             config,
             #[cfg(target_os = "linux")]
@@ -156,6 +158,7 @@ impl App {
         self.editor = None;
         self.pressed = false;
         self.recording = None;
+        self.binding_error = None;
         self.notice.clear();
         self.modifiers = ModifiersState::empty();
     }
@@ -182,10 +185,17 @@ impl App {
                 notice
             };
 
+            let can_bind = self.keys.is_some();
+            #[cfg(target_os = "linux")]
+            let can_bind = can_bind || self.portal.is_some();
             ui.present_settings(
                 &path,
                 &self.labels,
                 self.recording.as_ref().map(ShortcutEdit::label),
+                can_bind,
+                self.binding_error
+                    .as_ref()
+                    .map(|(index, message)| (*index, message.as_str())),
                 notice,
             )?;
         }

@@ -3,7 +3,7 @@ use crate::{
     editor::HANDLE_RADIUS,
     model::Point,
     window::{
-        Action, PaletteAction,
+        Action, PaletteAction, Press,
         interaction_trace::{InputKind, InputTime},
     },
 };
@@ -17,12 +17,23 @@ use winit::{
 
 impl App {
     fn key(&mut self, el: &ActiveEventLoop, event: winit::event::KeyEvent) -> Result<()> {
-        if event.state != ElementState::Pressed || self.busy {
+        if event.state != ElementState::Pressed
+            || self.busy
+            || event.repeat && event.logical_key == Key::Named(NamedKey::Escape)
+        {
             return Ok(());
         }
 
         if self.recording.is_some() {
-            return self.record_binding(event);
+            return if event.repeat
+                && matches!(
+                    event.logical_key,
+                    Key::Named(NamedKey::Enter | NamedKey::Space)
+                ) {
+                Ok(())
+            } else {
+                self.record_binding(event)
+            };
         }
 
         let key = &event.logical_key;
@@ -35,6 +46,19 @@ impl App {
         let Some(editor) = &mut self.editor else {
             if key == &Key::Named(NamedKey::Escape) {
                 self.close();
+            } else if let Key::Named(key) = *key
+                && let Some(ui) = &mut self.ui
+                && !shortcut
+                && !self.modifiers.alt_key()
+            {
+                let (handled, action) =
+                    ui.settings_key(key, self.modifiers.shift_key(), event.repeat);
+                if let Some(action) = action {
+                    return self.action(el, action);
+                }
+                if handled {
+                    self.redraw();
+                }
             }
             return Ok(());
         };
@@ -63,6 +87,23 @@ impl App {
         if editor.hex_key(field_key, self.modifiers, typed) {
             self.redraw();
             return Ok(());
+        }
+
+        if !self.pressed
+            && !editor.typing()
+            && !shortcut
+            && !self.modifiers.alt_key()
+            && let Key::Named(key) = *key
+            && let Some(ui) = &mut self.ui
+        {
+            let (handled, action) = ui.editor_key(key, self.modifiers.shift_key(), event.repeat);
+            if handled {
+                if let Some(action) = action {
+                    return self.action(el, action);
+                }
+                self.redraw();
+                return Ok(());
+            }
         }
 
         match key {
@@ -124,8 +165,26 @@ impl App {
                 }
             }
 
+            WindowEvent::Focused(false) => {
+                ui.cancel_press();
+                ui.pointer_left();
+                ui.canvas_active(false);
+                self.modifiers = Default::default();
+                if std::mem::take(&mut self.pressed)
+                    && let Some(editor) = &mut self.editor
+                {
+                    editor.cancel_gesture();
+                }
+                self.redraw();
+            }
+            WindowEvent::CursorLeft { .. } => {
+                ui.pointer_left();
+                self.redraw();
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = Point::new(position.x as f32, position.y as f32);
+                let controls_changed = ui.move_pointer(self.pointer, self.editor.is_some());
+                let mut changed = false;
                 if let Some(editor) = &mut self.editor {
                     let view = ui.view(editor);
                     let point = view.image(self.pointer);
@@ -135,21 +194,26 @@ impl App {
                             ui.set_cursor(CursorIcon::Text)
                         }
                         Some(Action::Palette(PaletteAction::Shade)) => ui.set_pipette_cursor(el),
+                        Some(
+                            Action::PanelBackground | Action::Palette(PaletteAction::Background),
+                        ) => {
+                            ui.set_cursor(CursorIcon::Default);
+                        }
                         Some(_) => ui.set_cursor(CursorIcon::Pointer),
                         None => ui.set_cursor(editor.cursor(point, radius)),
                     }
                     if self.pressed {
                         let time = ui.trace.as_ref().map(|_| InputTime::now());
-                        let changed = editor.motion(point);
+                        changed = editor.motion(point);
                         if let Some(trace) = &mut ui.trace
                             && let Some(time) = time
                         {
                             trace.input(time, InputKind::Motion, point, changed);
                         }
-                        if changed {
-                            self.redraw();
-                        }
                     }
+                }
+                if changed || controls_changed {
+                    self.redraw();
                 }
             }
 
@@ -158,11 +222,24 @@ impl App {
                 state,
                 ..
             } if !self.busy => {
-                if state == ElementState::Pressed
-                    && let Some(a) = ui.hit(self.pointer)
-                {
-                    self.action(el, a)?;
-                    return Ok(());
+                if !self.pressed {
+                    match state {
+                        ElementState::Pressed => match ui.pointer_press() {
+                            Press::Position(action) => return self.action(el, action),
+                            Press::Control => {
+                                self.redraw();
+                                return Ok(());
+                            }
+                            Press::Canvas => {}
+                        },
+                        ElementState::Released => {
+                            if let Some(action) = ui.pointer_release() {
+                                return self.action(el, action);
+                            }
+                            self.redraw();
+                            return Ok(());
+                        }
+                    }
                 }
 
                 if let Some(editor) = &mut self.editor {
@@ -181,10 +258,12 @@ impl App {
                             HANDLE_RADIUS * ui.window.scale_factor() as f32 / view.scale,
                         );
                         self.pressed = true;
+                        ui.canvas_active(true);
                         Some(InputKind::Press)
                     } else if self.pressed {
                         editor.release(point);
                         self.pressed = false;
+                        ui.canvas_active(false);
                         Some(InputKind::Release)
                     } else {
                         None

@@ -146,7 +146,22 @@ impl App {
 
         match action {
             Action::Command(cmd) => self.command(el, cmd, false),
-            Action::Folder => self.choose_folder()?,
+            Action::Folder => {
+                if let Some(ui) = &mut self.ui {
+                    ui.focus_control(Action::Folder);
+                }
+                self.choose_folder()?;
+            }
+            Action::Tab(page) => {
+                if self.ui.as_mut().is_some_and(|ui| ui.change_page(page)) {
+                    self.cancel_binding();
+                }
+            }
+            Action::ScrollPath(down) => {
+                if let Some(ui) = &mut self.ui {
+                    ui.scroll_path(down);
+                }
+            }
             Action::Key(index) => self.start_binding(index),
             #[cfg(windows)]
             Action::Copy => {
@@ -163,6 +178,7 @@ impl App {
                 }
             }
             Action::Close => self.close(),
+            Action::PanelBackground => {}
             Action::TextField => {
                 if let (Some(editor), Some(ui)) = (&mut self.editor, &mut self.ui)
                     && let Some(index) = ui.text_index_at(self.pointer)
@@ -271,7 +287,11 @@ impl App {
             dialog = dialog.set_directory(path);
         }
 
-        if let Some(path) = dialog.pick_folder() {
+        let selected = dialog.pick_folder();
+        if let Some(ui) = &self.ui {
+            ui.window.focus_window();
+        }
+        if let Some(path) = selected {
             tempfile::NamedTempFile::new_in(&path).with_context(|| path.display().to_string())?;
 
             let mut next = self.settings.clone();

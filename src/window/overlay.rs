@@ -4,10 +4,11 @@ mod palette;
 use super::{
     Action, WindowUi,
     background::{Background, BackgroundUpdate},
+    controls::{Group, Interaction, Target, target_at},
     damage::{Damage, pixel_bounds, union},
     surface::FrameUpdate,
     toolbar::{Toolbar, ToolbarIcons},
-    widgets::{LIGHT, fill_rect},
+    widgets::{LIGHT, fill_rect, outline, rgb},
 };
 use crate::{
     editor::{Editor, Handle, View},
@@ -17,7 +18,8 @@ use crate::{
 use anyhow::{Context, Result};
 use field::Field;
 use palette::PaletteLayout;
-use tiny_skia::{Color, IntRect, Pixmap, PixmapMut, Rect};
+use std::time::Instant;
+use tiny_skia::{Color, IntRect, Pixmap, PixmapMut, PixmapPaint, Rect, Transform};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 
 #[cfg(test)]
@@ -48,29 +50,27 @@ impl WindowUi {
         {
             trace.stage("canvas", started, super::interaction_trace::ticks());
         }
-        let damage = self.preview.render(
+        let now = Instant::now();
+        let damage = self.preview.render_with_controls(
             &mut self.canvas,
             &mut self.fonts,
             editor,
-            notice,
-            self.window.scale_factor(),
+            &mut self.hits,
+            FrameOptions {
+                notice,
+                scale: self.window.scale_factor(),
+                controls: &mut self.interaction,
+                pointer: self.pointer,
+                now,
+            },
         )?;
+        self.control_update_at = self.interaction.next_update(now, true);
         if let Some(layout) = &self.preview.layout {
             let mut field = layout.text.as_ref();
-            if let Some(field) = field {
-                self.hits.push((field.bounds, Action::TextField));
-            }
-            self.hits.extend(
-                layout
-                    .toolbar
-                    .buttons()
-                    .map(|button| (button.bounds, button.action)),
-            );
-            if let Some(palette) = &layout.palette {
-                self.hits.extend(palette.hits());
-                if palette.focused {
-                    field = Some(&palette.hex);
-                }
+            if let Some(palette) = &layout.palette
+                && palette.focused
+            {
+                field = Some(&palette.hex);
             }
             if let Some(field) = field {
                 let bounds = field.bounds;
@@ -110,6 +110,14 @@ impl WindowUi {
     }
 }
 
+struct FrameOptions<'a> {
+    notice: &'a str,
+    scale: f64,
+    controls: &'a mut Interaction,
+    pointer: Option<Point>,
+    now: Instant,
+}
+
 #[derive(Default)]
 pub(super) struct Preview {
     background: Background,
@@ -127,6 +135,7 @@ impl Preview {
             .flat_map(|layout| layout.toolbar.buttons())
     }
 
+    #[cfg(test)]
     fn render(
         &mut self,
         canvas: &mut Pixmap,
@@ -135,12 +144,44 @@ impl Preview {
         notice: &str,
         scale: f64,
     ) -> Result<Damage> {
+        self.render_with_controls(
+            canvas,
+            fonts,
+            editor,
+            &mut Vec::new(),
+            FrameOptions {
+                notice,
+                scale,
+                controls: &mut Interaction::default(),
+                pointer: None,
+                now: Instant::now(),
+            },
+        )
+    }
+
+    fn render_with_controls(
+        &mut self,
+        canvas: &mut Pixmap,
+        fonts: &mut Fonts,
+        editor: &Editor,
+        targets: &mut Vec<Target>,
+        FrameOptions {
+            notice,
+            scale,
+            controls,
+            pointer,
+            now,
+        }: FrameOptions<'_>,
+    ) -> Result<Damage> {
         let size = (canvas.width(), canvas.height());
         let window = IntRect::from_xywh(0, 0, size.0, size.1).context("Window is too large")?;
         let view = View::fit(&editor.frame.pixels, size.0, size.1);
         let update = self.background.update(editor, fonts, view, size, scale)?;
-        let layout = Layout::new(editor, view, window, scale as f32);
-        self.icons.update(&layout.toolbar);
+        let mut layout = Layout::new(editor, view, window, scale as f32);
+        targets.clear();
+        targets.extend(layout.targets());
+        layout.update_controls(controls, targets, pointer, now, fonts);
+        self.icons.update(&layout.toolbar, scale as f32);
         let base = self.background.image(editor);
         let content = Content {
             editor,
@@ -220,6 +261,7 @@ struct Layout {
     draft: Option<(u64, Rect)>,
     text: Option<Field>,
     palette: Option<PaletteLayout>,
+    tooltip: Option<Tooltip>,
 }
 
 struct Content<'a> {
@@ -264,8 +306,8 @@ impl Layout {
         let palette = editor.palette.as_ref().and_then(|palette| {
             let color = toolbar
                 .buttons()
-                .find(|b| b.action == Action::Edit(crate::editor::EditAction::Color))?;
-            PaletteLayout::new(palette, editor.color(), color.bounds, window, scale)
+                .find(|b| b.target.action == Action::Edit(crate::editor::EditAction::Color))?;
+            PaletteLayout::new(palette, editor.color(), color.target.bounds, window, scale)
         });
         Self {
             window,
@@ -281,7 +323,38 @@ impl Layout {
             },
             text,
             palette,
+            tooltip: None,
         }
+    }
+
+    fn targets(&self) -> impl Iterator<Item = Target> + '_ {
+        self.text
+            .iter()
+            .map(|field| Target::pointer(field.bounds, Action::TextField))
+            .chain(self.toolbar.targets())
+            .chain(self.palette.iter().flat_map(PaletteLayout::hits))
+    }
+
+    fn update_controls(
+        &mut self,
+        state: &mut Interaction,
+        targets: &[Target],
+        pointer: Option<Point>,
+        now: Instant,
+        fonts: &mut Fonts,
+    ) {
+        state.reconcile(targets);
+        state.sync_hover(pointer.and_then(|point| target_at(targets, point)), now);
+        for button in self.toolbar.slots.iter_mut().flatten() {
+            button.visual = state.visual(button.target, now);
+        }
+        self.tooltip = state.tooltip(now).and_then(|action| {
+            let target = targets
+                .iter()
+                .copied()
+                .find(|target| target.enabled && target.action == action)?;
+            Tooltip::new(target, self.window, self.scale, fonts)
+        });
     }
 
     fn add_damage(&self, previous: &Self, damage: &mut Damage) {
@@ -327,9 +400,21 @@ impl Layout {
                 damage.add(fill_bounds(size.bounds, self.window));
             }
         }
-        if self.toolbar != previous.toolbar {
-            for button in self.toolbar.buttons().chain(previous.toolbar.buttons()) {
-                damage.add(clip(button.bounds));
+        for (old, new) in previous.toolbar.panels.into_iter().zip(self.toolbar.panels) {
+            if old != new || previous.toolbar.radius != self.toolbar.radius {
+                damage.add(old.and_then(clip));
+                damage.add(new.and_then(clip));
+            }
+        }
+        for (&old, &new) in previous.toolbar.slots.iter().zip(&self.toolbar.slots) {
+            if old != new {
+                damage.add(old.and_then(|button| clip(button.target.bounds)));
+                damage.add(new.and_then(|button| clip(button.target.bounds)));
+            }
+        }
+        if self.tooltip != previous.tooltip {
+            for tooltip in [&previous.tooltip, &self.tooltip].into_iter().flatten() {
+                damage.add(clip(tooltip.bounds));
             }
         }
         if self.draft != previous.draft {
@@ -438,17 +523,183 @@ impl Layout {
             text.paint(patch, fonts);
         }
 
-        for (button, icon) in self.toolbar.buttons().zip(icons.images()) {
-            if let Some(icon) = icon
-                && let Some(bounds) = button.bounds.round()
+        for panel in self.toolbar.panels.into_iter().flatten() {
+            patch.rounded_rect(
+                panel,
+                self.toolbar.radius,
+                Color::from_rgba8(32, 38, 48, 255),
+            );
+        }
+        for (&button, icon) in self.toolbar.slots.iter().zip(icons.images()) {
+            if let Some(button) = button
+                && patch.intersects(button.target.bounds)
             {
-                patch.copy_from(bounds, icon, (bounds.left(), bounds.top()));
+                paint_toolbar_button(patch, button, icon, self.scale);
             }
         }
         if let Some(palette) = &self.palette
             && patch.intersects(palette.bounds)
         {
             palette.paint(patch, fonts);
+        }
+        if let Some(tooltip) = &self.tooltip
+            && patch.intersects(tooltip.bounds)
+        {
+            tooltip.paint(patch, fonts, self.scale);
+        }
+    }
+}
+
+fn paint_toolbar_button(
+    patch: &mut Patch<'_>,
+    button: super::toolbar::Button,
+    icon: Option<&Pixmap>,
+    scale: f32,
+) {
+    let bounds = button.target.bounds;
+    let scale = scale.min(bounds.width() / 24.).min(bounds.height() / 24.);
+    let visual = button.visual;
+    let color = match (button.selected, visual.pressed) {
+        (true, true) => [44, 99, 164],
+        (true, false) => [48, 80, 119],
+        (false, true) => [70, 87, 109],
+        (false, false) => [32, 38, 48],
+    };
+    if button.selected || visual.pressed || visual.hover > 0 {
+        let color = color.map(|channel| channel + ((u16::from(visual.hover) * 23) / 255) as u8);
+        patch.rounded_rect(bounds, 5. * scale, rgb(color));
+    }
+    if button.selected {
+        let marker = Rect::from_xywh(
+            bounds.left() + 2. * scale,
+            bounds.top() + 9. * scale,
+            2. * scale,
+            bounds.height() - 18. * scale,
+        );
+        patch.fill(marker, Color::from_rgba8(124, 191, 255, 255));
+    }
+    let center = Point::new(
+        (bounds.left() + bounds.right()) / 2.,
+        (bounds.top() + bounds.bottom()) / 2.,
+    );
+    if let Some(icon) = icon {
+        patch.pixels.draw_pixmap(
+            (center.x - icon.width() as f32 / 2.).round() as i32 - patch.bounds.left(),
+            (center.y - icon.height() as f32 / 2.).round() as i32 - patch.bounds.top(),
+            icon.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    } else {
+        match button.target.action {
+            Action::Edit(crate::editor::EditAction::Color) => {
+                if let Some(sample) = Rect::from_xywh(
+                    center.x - 7. * scale,
+                    center.y - 7. * scale,
+                    14. * scale,
+                    14. * scale,
+                ) {
+                    patch.rounded_rect(sample, 7. * scale, Color::WHITE);
+                    if let Some(inner) = sample.inset(scale, scale) {
+                        patch.rounded_rect(inner, 6. * scale, rgb(button.swatch));
+                    }
+                }
+            }
+            Action::Edit(crate::editor::EditAction::Width) => {
+                let thickness = button.width * scale;
+                if let Some(sample) = Rect::from_xywh(
+                    center.x - 8. * scale,
+                    center.y - thickness / 2.,
+                    16. * scale,
+                    thickness,
+                ) {
+                    patch.rounded_rect(sample, thickness / 2., Color::WHITE);
+                }
+            }
+            _ => {}
+        }
+    }
+    if visual.focused
+        && let Some(r) = bounds.inset(2. * scale, 2. * scale)
+    {
+        let stroke = 2. * scale;
+        let color = Color::from_rgba8(185, 225, 255, 255);
+        for edge in outline(r, stroke) {
+            patch.fill(edge, color);
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct Tooltip {
+    bounds: Rect,
+    text: &'static str,
+}
+
+impl Tooltip {
+    fn new(target: Target, window: IntRect, scale: f32, fonts: &mut Fonts) -> Option<Self> {
+        use crate::editor::{EditAction as Edit, Tool};
+        let text = match target.action {
+            Action::Edit(Edit::Tool(Tool::Arrow)) => "Стрелка",
+            Action::Edit(Edit::Tool(Tool::Box)) => "Прямоугольник",
+            Action::Edit(Edit::Tool(Tool::Pen)) => "Перо",
+            Action::Edit(Edit::Tool(Tool::Text)) => "Текст",
+            Action::Edit(Edit::Color) => "Цвет",
+            Action::Edit(Edit::Width) => "Толщина",
+            Action::Edit(Edit::Undo) if cfg!(target_os = "macos") => "Отменить · ⌘Z",
+            Action::Edit(Edit::Undo) => "Отменить · Ctrl+Z",
+            #[cfg(windows)]
+            Action::Copy => "Копировать",
+            Action::Save if cfg!(target_os = "macos") => "Сохранить · ⌘S",
+            Action::Save => "Сохранить · Ctrl+S",
+            Action::Close => "Закрыть · Esc",
+            _ => return None,
+        };
+        let w = window.width() as f32;
+        let h = window.height() as f32;
+        let width = (fonts.width(text, 13. * scale).ceil() + 16. * scale).min(w);
+        let height = (25. * scale).min(h);
+        let r = target.bounds;
+        let gap = 8. * scale;
+        let (x, y) = if target.group == Some(Group::Tools) {
+            let x = if r.left() - gap >= width {
+                r.left() - gap - width
+            } else {
+                r.right() + gap
+            };
+            (x, r.top() + (r.height() - height) / 2.)
+        } else {
+            let y = if r.top() - gap >= height {
+                r.top() - gap - height
+            } else {
+                r.bottom() + gap
+            };
+            (r.left() + (r.width() - width) / 2., y)
+        };
+        let bounds = Rect::from_xywh(
+            x.clamp(0., w - width).round(),
+            y.clamp(0., h - height).round(),
+            width.floor(),
+            height.floor(),
+        )?;
+        Some(Self { bounds, text })
+    }
+
+    fn paint(&self, patch: &mut Patch<'_>, fonts: &mut Fonts, scale: f32) {
+        patch.rounded_rect(self.bounds, 5. * scale, Color::from_rgba8(21, 28, 38, 255));
+        if let Some(clip) = patch.local_bounds(Some(self.bounds)) {
+            fonts.draw_clipped(
+                &mut patch.pixels,
+                Point::new(
+                    (self.bounds.left() + 8. * scale).round() - patch.bounds.left() as f32,
+                    (self.bounds.top() + 4. * scale).round() - patch.bounds.top() as f32,
+                ),
+                self.text,
+                13. * scale,
+                LIGHT,
+                Some(clip),
+            );
         }
     }
 }
@@ -562,6 +813,50 @@ impl Patch<'_> {
     fn fill(&mut self, rect: Option<Rect>, color: Color) {
         if let Some(local) = self.local_bounds(rect) {
             fill_rect(&mut self.pixels, local.to_rect(), color);
+        }
+    }
+
+    fn rounded_rect(&mut self, rect: Rect, radius: f32, color: Color) {
+        let Some(bounds) = rect.round() else { return };
+        let Some(region) = bounds.intersect(&self.bounds) else {
+            return;
+        };
+        let radius = radius.min(bounds.width().min(bounds.height()) as f32 / 2.);
+        let stride = self.pixels.width() as usize * 4;
+        let pixels = self.pixels.data_mut();
+        let [red, green, blue] =
+            [color.red(), color.green(), color.blue()].map(|v| (v * 255.).round() as u16);
+        let edge = |position: i32, start: i32, end: i32| {
+            (radius - (position - start).min(end - 1 - position) as f32 - 0.5).max(0.)
+        };
+        // Evaluate corner coverage in window coordinates so cropping to a patch
+        // does not change subpixel coverage or leave a seam at the crop boundary.
+        for y in region.top()..region.bottom() {
+            let start = (y - self.bounds.top()) as usize * stride
+                + (region.left() - self.bounds.left()) as usize * 4;
+            let end = start + region.width() as usize * 4;
+            let dy = edge(y, bounds.top(), bounds.bottom());
+            for (offset, pixel) in pixels[start..end]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let dx = edge(region.left() + offset as i32, bounds.left(), bounds.right());
+                let alpha = if dx == 0. || dy == 0. {
+                    255
+                } else {
+                    ((radius + 0.5 - dx.hypot(dy)).clamp(0., 1.) * 255.).round() as u16
+                };
+                if alpha == 255 {
+                    *pixel = [red as u8, green as u8, blue as u8, 255];
+                    continue;
+                }
+                for (value, input) in pixel.iter_mut().zip([red, green, blue, 255]) {
+                    *value =
+                        ((input * alpha + u16::from(*value) * (255 - alpha) + 127) / 255) as u8;
+                }
+            }
         }
     }
 

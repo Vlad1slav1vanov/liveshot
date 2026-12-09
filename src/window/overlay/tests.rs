@@ -41,6 +41,11 @@ fn compare(
             .unwrap()
             .full
     );
+    assert_same_pixels(canvas, &full);
+    damage
+}
+
+fn assert_same_pixels(canvas: &Pixmap, full: &Pixmap) {
     if let Some((index, (actual, expected))) = canvas
         .data()
         .as_chunks::<4>()
@@ -57,7 +62,6 @@ fn compare(
             index / w
         );
     }
-    damage
 }
 
 #[test]
@@ -152,28 +156,27 @@ fn toolbar_hits_follow_the_toolbar_to_the_other_side_of_the_selection() {
     compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
     let before = preview
         .buttons()
-        .find(|button| button.action == Action::Save)
+        .find(|button| button.target.action == Action::Save)
         .unwrap()
+        .target
         .bounds;
     let tools: Vec<_> = preview
         .buttons()
-        .filter(|b| matches!(b.action, Action::Edit(_)))
+        .filter(|b| matches!(b.target.action, Action::Edit(_)))
         .collect();
-    assert!(tools.iter().all(|b| b.bounds.left() > 530.));
-    assert_eq!(tools.last().unwrap().bounds.bottom(), 320.);
+    assert!(tools.iter().all(|b| b.target.bounds.left() > 530.));
+    assert_eq!(tools.last().unwrap().target.bounds.bottom(), 316.);
 
     editor.press(Point::new(530., 320.), 6.);
     editor.motion(Point::new(530., 470.));
     assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.).full);
     let after = preview
         .buttons()
-        .find(|button| button.action == Action::Save)
+        .find(|button| button.target.action == Action::Save)
         .unwrap()
+        .target
         .bounds;
-    let hits: Vec<_> = preview
-        .buttons()
-        .map(|button| (button.bounds, button.action))
-        .collect();
+    let hits: Vec<_> = preview.buttons().map(|button| button.target).collect();
     assert!(after.bottom() < 100. && before.top() > 320.);
     assert_eq!(
         hit(&hits, Point::new(before.left() + 1., before.top() + 1.)),
@@ -183,6 +186,362 @@ fn toolbar_hits_follow_the_toolbar_to_the_other_side_of_the_selection() {
         hit(&hits, Point::new(after.left() + 1., after.top() + 1.)),
         Some(Action::Save)
     );
+}
+
+#[test]
+fn panels_fit_near_the_corner_and_the_gap_blocks_the_canvas() {
+    for scale in [1., 1.5] {
+        let mut editor = editor();
+        editor.press(Point::new(120., 60.), 6.);
+        editor.release(Point::new(850., 470.));
+        let window = IntRect::from_xywh(0, 0, 860, 480).unwrap();
+        let view = View::fit(&editor.frame.pixels, 860, 480);
+        let layout = Layout::new(&editor, view, window, scale);
+        let targets: Vec<_> = layout.targets().collect();
+        let selection = layout.selection.unwrap();
+        let [tools, output] = layout.toolbar.panels.map(Option::unwrap);
+        assert!(tools.right() < selection.right());
+        assert!(output.bottom() < selection.bottom());
+        assert!(tools.intersect(&output).is_none());
+        for rect in [tools, output] {
+            assert_eq!(window.to_rect().intersect(&rect), Some(rect));
+        }
+        let button = |action| {
+            targets
+                .iter()
+                .find(|target| target.action == action)
+                .unwrap()
+                .bounds
+        };
+        let pen = button(Action::Edit(EditAction::Tool(Tool::Pen)));
+        assert_eq!(
+            hit(&targets, center(pen)),
+            Some(Action::Edit(EditAction::Tool(Tool::Pen)))
+        );
+        assert_eq!(
+            hit(&targets, center(button(Action::Save))),
+            Some(Action::Save)
+        );
+        let text = button(Action::Edit(EditAction::Tool(Tool::Text)));
+        let swatch = button(Action::Edit(EditAction::Color));
+        let gap = Point::new(center(text).x, (text.bottom() + swatch.top()) / 2.);
+        assert_eq!(hit(&targets, gap), Some(Action::PanelBackground));
+    }
+}
+
+#[test]
+fn focus_hover_tooltip_and_surface_restoration_match_full_paint() {
+    use crate::window::controls::editor_key;
+    use std::time::Duration;
+    use winit::keyboard::NamedKey;
+
+    let mut editor = editor();
+    editor.press(Point::new(80., 70.), 6.);
+    editor.release(Point::new(845., 460.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    let mut fonts = Fonts::default();
+    let mut controls = Interaction::default();
+    let mut targets = Vec::new();
+    let now = Instant::now();
+    let pen = Action::Edit(EditAction::Tool(Tool::Pen));
+    let text = Action::Edit(EditAction::Tool(Tool::Text));
+    let mut render = |preview: &mut Preview,
+                      targets: &mut Vec<Target>,
+                      controls: &mut Interaction,
+                      pointer,
+                      ms| {
+        let now = now + Duration::from_millis(ms);
+        let mut full = Pixmap::new(canvas.width(), canvas.height()).unwrap();
+        let damage = preview
+            .render_with_controls(
+                &mut canvas,
+                &mut fonts,
+                &editor,
+                targets,
+                FrameOptions {
+                    notice: "",
+                    scale: 1.5,
+                    controls: &mut *controls,
+                    pointer,
+                    now,
+                },
+            )
+            .unwrap();
+        assert!(
+            Preview::default()
+                .render_with_controls(
+                    &mut full,
+                    &mut fonts,
+                    &editor,
+                    &mut Vec::new(),
+                    FrameOptions {
+                        notice: "",
+                        scale: 1.5,
+                        controls,
+                        pointer,
+                        now,
+                    }
+                )
+                .unwrap()
+                .full
+        );
+        assert_same_pixels(&canvas, &full);
+        damage
+    };
+
+    assert!(render(&mut preview, &mut targets, &mut controls, None, 0).full);
+    let target = |action| {
+        targets
+            .iter()
+            .copied()
+            .find(|target| target.action == action)
+            .unwrap()
+    };
+    let (pen_target, text_target) = (target(pen), target(text));
+    controls.keyboard_focus(Some(pen));
+    assert!(!render(&mut preview, &mut targets, &mut controls, None, 1).full);
+    assert_eq!(
+        editor_key(&targets, &mut controls, NamedKey::ArrowDown, false, false),
+        (true, None)
+    );
+    assert_eq!(controls.focus, Some(text));
+    assert_eq!(
+        editor_key(&targets, &mut controls, NamedKey::Space, false, true),
+        (true, None)
+    );
+    assert!(!render(&mut preview, &mut targets, &mut controls, None, 2).full);
+    let layout = preview.layout.as_ref().unwrap();
+    assert!(
+        layout
+            .toolbar
+            .buttons()
+            .any(|button| button.target.action == pen && button.selected)
+    );
+    assert!(
+        layout
+            .toolbar
+            .buttons()
+            .any(|button| button.target.action == text && button.visual.focused)
+    );
+    assert!(layout.tooltip.is_some());
+
+    controls.keyboard_focus(None);
+    controls.pointer_moved(Some(pen_target), now + Duration::from_millis(10), true);
+    let pen_point = center(pen_target.bounds);
+    assert!(
+        !render(
+            &mut preview,
+            &mut targets,
+            &mut controls,
+            Some(pen_point),
+            120
+        )
+        .full
+    );
+    assert!(preview.layout.as_ref().unwrap().tooltip.is_none());
+
+    controls.pointer_moved(Some(text_target), now + Duration::from_millis(130), true);
+    let text_point = center(text_target.bounds);
+    let damage = render(
+        &mut preview,
+        &mut targets,
+        &mut controls,
+        Some(text_point),
+        240,
+    );
+    assert!(!damage.full);
+    assert_eq!(damage.regions.len(), 2);
+    assert!(damage.regions.contains(&pen_target.bounds.round().unwrap()));
+    assert!(
+        damage
+            .regions
+            .contains(&text_target.bounds.round().unwrap())
+    );
+
+    assert!(
+        !render(
+            &mut preview,
+            &mut targets,
+            &mut controls,
+            Some(text_point),
+            630
+        )
+        .full
+    );
+    assert!(preview.layout.as_ref().unwrap().tooltip.is_some());
+    preview.layout = None;
+    assert!(
+        render(
+            &mut preview,
+            &mut targets,
+            &mut controls,
+            Some(text_point),
+            631
+        )
+        .full
+    );
+    controls.canvas_active(true);
+    assert!(
+        !render(
+            &mut preview,
+            &mut targets,
+            &mut controls,
+            Some(text_point),
+            632
+        )
+        .full
+    );
+    assert!(preview.layout.as_ref().unwrap().tooltip.is_none());
+}
+
+#[test]
+fn undo_is_available_for_drafts_and_committed_marks_only() {
+    let mut editor = editor();
+    editor.press(Point::new(80., 70.), 6.);
+    editor.release(Point::new(600., 400.));
+    let window = IntRect::from_xywh(0, 0, 860, 480).unwrap();
+    let view = View::fit(&editor.frame.pixels, 860, 480);
+    let undo = |editor: &Editor| {
+        Layout::new(editor, view, window, 1.)
+            .targets()
+            .find(|target| target.action == Action::Edit(EditAction::Undo))
+            .unwrap()
+            .enabled
+    };
+    assert!(!undo(&editor));
+    editor.apply(EditAction::Tool(Tool::Text));
+    editor.press(Point::new(125., 130.), 6.);
+    editor.release(Point::new(125., 130.));
+    editor.insert_text("Подпись");
+    assert!(undo(&editor));
+    editor.undo();
+    assert!(!undo(&editor));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    editor.press(Point::new(125., 130.), 6.);
+    editor.release(Point::new(170., 220.));
+    assert!(undo(&editor));
+    editor.undo();
+    assert!(!undo(&editor));
+}
+
+#[test]
+fn a_pen_drag_ending_on_close_does_not_dispatch_a_button_click() {
+    use crate::window::Press;
+
+    let mut editor = editor();
+    editor.press(Point::new(8., 8.), 6.);
+    editor.release(Point::new(852., 472.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    let window = IntRect::from_xywh(0, 0, 860, 480).unwrap();
+    let view = View::fit(&editor.frame.pixels, 860, 480);
+    let targets: Vec<_> = Layout::new(&editor, view, window, 1.).targets().collect();
+    let close = targets
+        .iter()
+        .find(|target| target.action == Action::Close)
+        .unwrap();
+    let mut state = Interaction::default();
+    let start = Point::new(700., 220.);
+    let end = center(close.bounds);
+    assert_eq!(state.press(target_at(&targets, start)), Press::Canvas);
+    editor.press(start, 6.);
+    editor.motion(Point::new(720., 280.));
+    assert_eq!(hit(&targets, end), Some(Action::Close));
+    editor.release(end);
+    assert_eq!(state.release(hit(&targets, end)), None);
+    assert!(editor.has_committed_marks());
+}
+
+#[test]
+fn caption_and_hex_controls_use_the_pointer_to_place_the_caret() {
+    use crate::window::Press;
+
+    let mut editor = editor();
+    let (w, h) = (860, 480);
+    let window = IntRect::from_xywh(0, 0, w, h).unwrap();
+    let view = View::fit(&editor.frame.pixels, w, h);
+    let mut fonts = Fonts::default();
+    let mut state = Interaction::default();
+    editor.press(Point::new(60., 70.), 6.);
+    editor.release(Point::new(550., 380.));
+    editor.apply(EditAction::Tool(Tool::Text));
+    let point = Point::new(100., 130.);
+    editor.press(point, 6.);
+    editor.release(point);
+    editor.insert_text("Подпись");
+    let caption = Layout::new(&editor, view, window, 1.);
+    let field = caption.text.as_ref().unwrap();
+    let start = Point::new(field.bounds.left(), center(field.bounds).y);
+    let targets: Vec<_> = caption.targets().collect();
+    assert_eq!(
+        state.press(target_at(&targets, start)),
+        Press::Position(Action::TextField)
+    );
+    editor.place_text_caret(field.index_at(start.x, &mut fonts));
+    editor.insert_text("Новая ");
+    assert_eq!(editor.text_field().unwrap().1, "Новая Подпись");
+
+    editor.apply(EditAction::Color);
+    editor.focus_hex(0);
+    let color = Layout::new(&editor, view, window, 1.);
+    let field = &color.palette.as_ref().unwrap().hex;
+    let start = Point::new(field.bounds.left(), center(field.bounds).y);
+    let targets: Vec<_> = color.targets().collect();
+    assert_eq!(
+        state.press(target_at(&targets, start)),
+        Press::Position(Action::Palette(crate::window::PaletteAction::Hex))
+    );
+    editor.focus_hex(field.index_at(start.x, &mut fonts));
+    assert_eq!(editor.palette.as_ref().unwrap().edit.unwrap().caret(), 0);
+}
+
+#[test]
+fn toolbar_and_tooltip_inside_selection_do_not_change_exported_pixels() {
+    let mut editor = editor();
+    editor.press(Point::new(8., 8.), 6.);
+    editor.release(Point::new(852., 472.));
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    let mut fonts = Fonts::default();
+    let mut controls = Interaction::default();
+    controls.keyboard_focus(Some(Action::Save));
+    preview
+        .render_with_controls(
+            &mut canvas,
+            &mut fonts,
+            &editor,
+            &mut Vec::new(),
+            FrameOptions {
+                notice: "",
+                scale: 1.5,
+                controls: &mut controls,
+                pointer: None,
+                now: Instant::now(),
+            },
+        )
+        .unwrap();
+    let layout = preview.layout.as_ref().unwrap();
+    let selection = layout.selection.unwrap();
+    let panel = layout.toolbar.panels[1].unwrap();
+    let tooltip = layout.tooltip.as_ref().unwrap().bounds;
+    assert_eq!(panel.intersect(&selection), Some(panel));
+    assert_eq!(tooltip.intersect(&selection), Some(tooltip));
+
+    let actual = editor.export(&mut fonts).unwrap();
+    let expected = editor
+        .frame
+        .pixels
+        .clone_rect(editor.rect.unwrap())
+        .unwrap();
+    assert_same_pixels(&actual, &expected);
+}
+
+fn center(rect: Rect) -> Point {
+    Point::new(
+        (rect.left() + rect.right()) / 2.,
+        (rect.top() + rect.bottom()) / 2.,
+    )
 }
 
 #[test]
@@ -352,10 +711,11 @@ fn palette_targets_follow_the_visible_picker_and_close_without_leaving_pixels() 
     let palette = preview.layout.as_ref().unwrap().palette.as_ref().unwrap();
     let hits: Vec<_> = palette.hits().collect();
     let action = Action::Palette(PaletteAction::Hex);
-    let (hex, _) = hits
+    let hex = hits
         .iter()
-        .find(|(_, candidate)| *candidate == action)
-        .unwrap();
+        .find(|target| target.action == action)
+        .unwrap()
+        .bounds;
     assert_eq!(
         hit(&hits, Point::new(hex.left() + 2., hex.top() + 2.)),
         Some(action)

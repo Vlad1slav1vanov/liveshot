@@ -1,10 +1,183 @@
 use super::{
     Action, WindowUi,
-    widgets::{ACCENT, INK},
+    controls::{Group, Target, step, target_at},
+    widgets::{ACCENT, INK, outline, rgb},
 };
 use crate::model::Command;
 use anyhow::Result;
-use tiny_skia::Color;
+use std::time::Instant;
+use tiny_skia::Rect;
+use winit::keyboard::NamedKey;
+
+const MARGIN: f32 = 24.;
+const PATH_LINES: usize = 4;
+const MUTED: [u8; 3] = [77, 89, 104];
+const ERROR: [u8; 3] = [162, 46, 37];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SettingsPage {
+    #[default]
+    Capture,
+    Shortcuts,
+}
+
+impl SettingsPage {
+    fn other(self) -> Self {
+        match self {
+            Self::Capture => Self::Shortcuts,
+            Self::Shortcuts => Self::Capture,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SettingsView {
+    page: SettingsPage,
+    first_path_line: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Style {
+    Tab,
+    Primary,
+    Secondary,
+    Plain,
+}
+
+struct Button<'a> {
+    target: Target,
+    label: &'a str,
+    style: Style,
+}
+
+fn buttons<'a>(
+    page: SettingsPage,
+    scale: f32,
+    height: f32,
+    keys: &'a [String; 2],
+    recording: Option<(usize, &'a str)>,
+    can_bind: bool,
+    path_offset: (usize, usize),
+) -> Vec<Button<'a>> {
+    let mut buttons = Vec::with_capacity(8);
+    let mut add = |[x, y, w, h]: [f32; 4], label, action, style, enabled| {
+        if let Some(bounds) = Rect::from_xywh(x * scale, y * scale, w * scale, h * scale) {
+            let group = if matches!(style, Style::Tab) {
+                Group::Tabs
+            } else {
+                Group::Settings
+            };
+            buttons.push(Button {
+                target: Target::button(bounds, action, group, enabled),
+                label,
+                style,
+            });
+        }
+    };
+    add(
+        [MARGIN, 61., 100., 40.],
+        "Захват",
+        Action::Tab(SettingsPage::Capture),
+        Style::Tab,
+        true,
+    );
+    add(
+        [128., 61., 180., 40.],
+        "Сочетания клавиш",
+        Action::Tab(SettingsPage::Shortcuts),
+        Style::Tab,
+        true,
+    );
+
+    match page {
+        SettingsPage::Capture => {
+            add(
+                [MARGIN, 245., 115., 30.],
+                "Выбрать…",
+                Action::Folder,
+                Style::Secondary,
+                true,
+            );
+            let (first, last) = path_offset;
+            if last > 0 {
+                add(
+                    [151., 245., 30., 30.],
+                    "↑",
+                    Action::ScrollPath(false),
+                    Style::Secondary,
+                    first > 0,
+                );
+                add(
+                    [185., 245., 30., 30.],
+                    "↓",
+                    Action::ScrollPath(true),
+                    Style::Secondary,
+                    first < last,
+                );
+            }
+            add(
+                [MARGIN, 287., 155., 38.],
+                "Снять область",
+                Action::Command(Command::Area),
+                Style::Primary,
+                true,
+            );
+            add(
+                [189., 287., 165., 38.],
+                "Снять весь экран",
+                Action::Command(Command::Full),
+                Style::Secondary,
+                true,
+            );
+        }
+        SettingsPage::Shortcuts => {
+            for (index, key) in keys.iter().enumerate() {
+                let value = recording
+                    .filter(|&(active, _)| index == active)
+                    .map_or(key.as_str(), |(_, label)| label);
+                add(
+                    [162., 143. + 70. * index as f32, 326., 34.],
+                    value,
+                    Action::Key(index),
+                    Style::Secondary,
+                    can_bind,
+                );
+            }
+        }
+    }
+    add(
+        [MARGIN, height - 38., 80., 30.],
+        "Выход",
+        Action::Command(Command::Quit),
+        Style::Plain,
+        true,
+    );
+    buttons
+}
+
+// Keep byte offsets on character boundaries so scrolling can expose the whole path.
+fn wrap(text: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -> Vec<&str> {
+    let mut lines = Vec::new();
+    for mut rest in text.split('\n') {
+        while measure(rest) > width {
+            let mut end = rest.len();
+            for (offset, _) in rest.char_indices().skip(1) {
+                if measure(&rest[..offset]) > width {
+                    break;
+                }
+                end = offset;
+            }
+            if end == rest.len() {
+                end = rest.chars().next().map_or(end, char::len_utf8);
+            }
+            let (line, suffix) = rest.split_at(end);
+            lines.push(line);
+            rest = suffix;
+        }
+        lines.push(rest);
+    }
+    lines
+}
 
 impl WindowUi {
     pub fn present_settings(
@@ -12,51 +185,370 @@ impl WindowUi {
         path: &str,
         keys: &[String; 2],
         recording: Option<(usize, &str)>,
+        can_bind: bool,
+        binding_error: Option<(usize, &str)>,
         notice: &str,
     ) -> Result<()> {
         self.prepare()?;
+        let scale = self.scale();
+        let width = self.canvas.width() as f32 / scale;
+        let height = self.canvas.height() as f32 / scale;
+        let page = self.settings_view.page;
+        let path_lines = if page == SettingsPage::Capture {
+            wrap(path, (width - 2. * MARGIN - 20.) * scale, |line| {
+                self.fonts.width(line, 14. * scale)
+            })
+        } else {
+            Vec::new()
+        };
+        let last = path_lines.len().saturating_sub(PATH_LINES);
+        let first = &mut self.settings_view.first_path_line;
+        *first = (*first).min(last);
+        let first = *first;
+        let buttons = buttons(
+            page,
+            scale,
+            height,
+            keys,
+            recording,
+            can_bind,
+            (first, last),
+        );
+        self.hits.extend(buttons.iter().map(|button| button.target));
+        self.interaction.reconcile(&self.hits);
+        let now = Instant::now();
+        self.interaction.sync_hover(
+            self.pointer.and_then(|point| target_at(&self.hits, point)),
+            now,
+        );
+        self.control_update_at = self.interaction.next_update(now, false);
 
-        self.canvas.fill(Color::from_rgba8(247, 248, 249, 255));
-        self.label(20., 14., "Liveshot", 24., INK);
-
-        self.label(20., 65., "Папка снимков", 15., INK);
-        self.label(20., 89., path, 14., INK);
-        self.button([20., 114., 115., 30.], "Выбрать…", Action::Folder, ACCENT);
-
-        for (i, key) in keys.iter().enumerate() {
-            let y = 165. + i as f32 * 42.;
-            self.label(20., y + 5., ["Область", "Весь экран"][i], 15., INK);
-            self.button(
-                [165., y, 335., 32.],
-                recording
-                    .filter(|&(index, _)| index == i)
-                    .map_or(key.as_str(), |(_, label)| label),
-                Action::Key(i),
-                ACCENT,
-            );
+        self.canvas.fill(rgb([247, 249, 252]));
+        self.label(MARGIN, 15., "Liveshot", 25., INK);
+        self.fill(
+            Rect::from_xywh(
+                MARGIN * scale,
+                100. * scale,
+                (width - 2. * MARGIN) * scale,
+                scale,
+            ),
+            rgb([210, 220, 232]),
+        );
+        match page {
+            SettingsPage::Capture => {
+                self.label(MARGIN, 124., "Папка снимков", 16., INK);
+                self.fill(
+                    Rect::from_xywh(
+                        MARGIN * scale,
+                        150. * scale,
+                        (width - 2. * MARGIN) * scale,
+                        84. * scale,
+                    ),
+                    rgb([234, 239, 246]),
+                );
+                for (line, text) in path_lines
+                    .into_iter()
+                    .skip(first)
+                    .take(PATH_LINES)
+                    .enumerate()
+                {
+                    self.label(MARGIN + 10., 156. + 18. * line as f32, text, 14., INK);
+                }
+            }
+            SettingsPage::Shortcuts => {
+                for (index, label) in ["Область", "Весь экран"].into_iter().enumerate()
+                {
+                    self.label(MARGIN, 149. + 70. * index as f32, label, 15., INK);
+                }
+                if let Some((index, error)) = binding_error {
+                    self.label(162., 180. + 70. * index as f32, error, 13., ERROR);
+                }
+                if let Some((_, label)) = recording {
+                    let hint = if label == "Нажмите сочетание…" {
+                        "Enter — ввести название. Esc — отменить."
+                    } else {
+                        "Введите, например, Ctrl+Alt+F8 и нажмите Enter."
+                    };
+                    self.label(MARGIN, 286., hint, 13., MUTED);
+                }
+            }
+        }
+        if !notice.is_empty() {
+            let lines = wrap(notice, (width - 148.) * scale, |line| {
+                self.fonts.width(line, 13. * scale)
+            });
+            for (row, line) in lines.into_iter().take(2).enumerate() {
+                self.label(120., height - 41. + 15. * row as f32, line, 13., MUTED);
+            }
         }
 
-        self.button(
-            [20., 261., 134., 34.],
-            "Снять область",
-            Action::Command(Command::Area),
-            INK,
-        );
-        self.button(
-            [162., 261., 150., 34.],
-            "Снять весь экран",
-            Action::Command(Command::Full),
-            INK,
-        );
-        self.button(
-            [320., 261., 80., 34.],
-            "Выход",
-            Action::Command(Command::Quit),
-            INK,
-        );
-
-        self.label(20., 313., notice, 13., INK);
-
+        for button in buttons {
+            self.paint_setting_button(button, now);
+        }
+        self.set_cursor(if self.pointer.and_then(|p| self.hit(p)).is_some() {
+            winit::window::CursorIcon::Pointer
+        } else {
+            winit::window::CursorIcon::Default
+        });
         self.present()
+    }
+
+    fn paint_setting_button(&mut self, button: Button<'_>, now: Instant) {
+        let Target {
+            bounds,
+            action,
+            enabled,
+            ..
+        } = button.target;
+        let visual = self.interaction.visual(button.target, now);
+        let pressed = visual.pressed;
+        let mix = |base: [u8; 3], highlight: [u8; 3]| {
+            std::array::from_fn(|i| {
+                let hover = u16::from(visual.hover);
+                ((u16::from(base[i]) * (255 - hover) + u16::from(highlight[i]) * hover) / 255) as u8
+            })
+        };
+        let scale = self.scale();
+        let (bg, fg) = match button.style {
+            Style::Primary => (
+                if pressed {
+                    [18, 68, 153]
+                } else {
+                    mix([34, 96, 201], [29, 86, 185])
+                },
+                [255; 3],
+            ),
+            Style::Secondary => {
+                self.fill(Some(bounds), rgb([195, 207, 220]));
+                (
+                    if pressed {
+                        [200, 215, 233]
+                    } else {
+                        mix([255; 3], [229, 237, 247])
+                    },
+                    if enabled { INK } else { [118, 127, 139] },
+                )
+            }
+            Style::Tab | Style::Plain => (
+                if pressed {
+                    [208, 222, 241]
+                } else {
+                    mix([247, 249, 252], [226, 235, 248])
+                },
+                if action == Action::Tab(self.settings_view.page) {
+                    ACCENT
+                } else {
+                    MUTED
+                },
+            ),
+        };
+        let interior = if matches!(button.style, Style::Secondary) {
+            bounds.inset(scale, scale)
+        } else {
+            Some(bounds)
+        };
+        self.fill(interior, rgb(bg));
+        if action == Action::Tab(self.settings_view.page) {
+            self.fill(
+                Rect::from_xywh(
+                    bounds.left() + 8. * scale,
+                    bounds.bottom() - 3. * scale,
+                    bounds.width() - 16. * scale,
+                    3. * scale,
+                ),
+                rgb(ACCENT),
+            );
+        }
+        let size = 14. * scale;
+        let text_width = self.fonts.width(button.label, size);
+        let x = if matches!(action, Action::Key(_)) {
+            bounds.left() + 12. * scale
+        } else {
+            bounds.left() + ((bounds.width() - text_width) / 2.).max(4. * scale)
+        };
+        self.fonts.draw_clipped(
+            &mut self.canvas.as_mut(),
+            crate::model::Point::new(x, bounds.top() + (bounds.height() - size * 1.25) / 2.),
+            button.label,
+            size,
+            fg,
+            bounds.inset(3. * scale, 0.).and_then(|rect| rect.round()),
+        );
+        if enabled && self.interaction.focus == Some(action) {
+            self.setting_focus_outline(bounds, scale);
+        }
+    }
+
+    fn setting_focus_outline(&mut self, bounds: Rect, scale: f32) {
+        let Some(r) = bounds.inset(3. * scale, 4. * scale) else {
+            return;
+        };
+        let stroke = 2. * scale;
+        let color = if matches!(self.interaction.focus, Some(Action::Command(Command::Area))) {
+            rgb([255; 3])
+        } else {
+            rgb([24, 81, 170])
+        };
+        for edge in outline(r, stroke) {
+            self.fill(edge, color);
+        }
+    }
+
+    pub(crate) fn change_page(&mut self, page: SettingsPage) -> bool {
+        if self.settings_view.page == page {
+            return false;
+        }
+        self.settings_view.page = page;
+        self.interaction.focus = self.interaction.focus.map(|_| Action::Tab(page));
+        self.interaction.cancel_press();
+        self.hits.retain(|target| target.group == Some(Group::Tabs));
+        true
+    }
+
+    pub(crate) fn scroll_path(&mut self, down: bool) {
+        let line = &mut self.settings_view.first_path_line;
+        *line = if down {
+            line.saturating_add(1)
+        } else {
+            line.saturating_sub(1)
+        };
+    }
+
+    pub(crate) fn focus_control(&mut self, action: Action) {
+        self.interaction.focus = Some(action);
+    }
+
+    pub(crate) fn settings_key(
+        &mut self,
+        key: NamedKey,
+        backwards: bool,
+        repeat: bool,
+    ) -> (bool, Option<Action>) {
+        settings_key(
+            &self.hits,
+            &mut self.interaction,
+            self.settings_view.page,
+            key,
+            backwards,
+            repeat,
+        )
+    }
+}
+
+fn settings_key(
+    targets: &[Target],
+    interaction: &mut super::controls::Interaction,
+    page: SettingsPage,
+    key: NamedKey,
+    backwards: bool,
+    repeat: bool,
+) -> (bool, Option<Action>) {
+    let selected = Action::Tab(page);
+    match key {
+        NamedKey::Tab => {
+            let stops = targets
+                .iter()
+                .filter(|target| {
+                    target.enabled
+                        && (target.group == Some(Group::Settings) || target.action == selected)
+                })
+                .map(|target| target.action);
+            interaction.keyboard_focus(step(stops, interaction.focus, backwards));
+            (true, None)
+        }
+        NamedKey::ArrowLeft | NamedKey::ArrowRight if interaction.focus == Some(selected) => {
+            (true, (!repeat).then(|| Action::Tab(page.other())))
+        }
+        NamedKey::Enter | NamedKey::Space if interaction.focus.is_some() => {
+            let action = interaction.focus.filter(|&action| {
+                targets
+                    .iter()
+                    .any(|target| target.action == action && target.enabled)
+            });
+            (true, action.filter(|_| !repeat))
+        }
+        _ => (false, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fonts::Fonts;
+
+    #[test]
+    fn tab_switches_to_the_first_shortcut_and_back_to_the_selected_tab() {
+        use super::super::controls::Interaction;
+        let keys = ["Ctrl+1".into(), "Ctrl+2".into()];
+        let page = SettingsPage::Capture;
+        let targets: Vec<_> = buttons(page, 1., 400., &keys, None, true, (0, 0))
+            .into_iter()
+            .map(|button| button.target)
+            .collect();
+        let mut state = Interaction::default();
+        settings_key(&targets, &mut state, page, NamedKey::Tab, false, false);
+        assert_eq!(state.focus, Some(Action::Tab(page)));
+        let (_, selection) = settings_key(
+            &targets,
+            &mut state,
+            page,
+            NamedKey::ArrowRight,
+            false,
+            false,
+        );
+        assert_eq!(selection, Some(Action::Tab(SettingsPage::Shortcuts)));
+
+        let page = SettingsPage::Shortcuts;
+        let targets: Vec<_> = buttons(page, 1., 400., &keys, None, true, (0, 0))
+            .into_iter()
+            .map(|button| button.target)
+            .collect();
+        state.keyboard_focus(selection);
+        settings_key(&targets, &mut state, page, NamedKey::Tab, false, false);
+        assert_eq!(state.focus, Some(Action::Key(0)));
+        assert_eq!(
+            settings_key(&targets, &mut state, page, NamedKey::Enter, false, false),
+            (true, Some(Action::Key(0)))
+        );
+        assert_eq!(
+            settings_key(&targets, &mut state, page, NamedKey::Enter, false, true),
+            (true, None)
+        );
+        settings_key(&targets, &mut state, page, NamedKey::Tab, true, false);
+        assert_eq!(state.focus, selection);
+    }
+
+    #[test]
+    fn long_cyrillic_path_wraps_without_losing_any_characters() {
+        let path = format!("C:/{}", "Изображения/Снимки/".repeat(24));
+        let mut fonts = Fonts::default();
+        let width = 560. - 2. * MARGIN - 20.;
+        let lines = wrap(&path, width, |line| fonts.width(line, 14.));
+        assert!(lines.len() > PATH_LINES);
+        assert!(lines.iter().all(|line| fonts.width(line, 14.) <= width));
+        assert_eq!(lines.concat(), path);
+    }
+
+    #[test]
+    fn only_the_current_settings_page_provides_controls() {
+        let keys = ["Ctrl+1".into(), "Ctrl+2".into()];
+        let capture = buttons(SettingsPage::Capture, 1., 400., &keys, None, true, (0, 0));
+        let shortcuts = buttons(SettingsPage::Shortcuts, 1., 400., &keys, None, true, (0, 0));
+        assert!(
+            capture
+                .iter()
+                .any(|button| button.target.action == Action::Folder)
+        );
+        assert!(
+            !shortcuts
+                .iter()
+                .any(|button| button.target.action == Action::Folder)
+        );
+        assert!(
+            !capture
+                .iter()
+                .any(|button| matches!(button.target.action, Action::Key(_)))
+        );
+        assert_eq!(shortcuts[2].target.action, Action::Key(0));
     }
 }

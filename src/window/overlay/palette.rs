@@ -71,7 +71,7 @@ impl PaletteLayout {
         })
     }
 
-    pub(super) fn hits(&self) -> impl Iterator<Item = (Rect, Action)> + '_ {
+    pub(super) fn hits(&self) -> impl Iterator<Item = super::Target> + '_ {
         let buttons = [
             (self.bounds, PaletteAction::Background),
             (self.shades, PaletteAction::Shade),
@@ -86,7 +86,7 @@ impl PaletteLayout {
                     .enumerate()
                     .filter_map(|(i, rect)| Some(((*rect)?, PaletteAction::Preset(i)))),
             )
-            .map(|(bounds, action)| (bounds, Action::Palette(action)))
+            .map(|(bounds, action)| super::Target::pointer(bounds, Action::Palette(action)))
     }
 
     pub(super) fn paint(&self, patch: &mut Patch<'_>, fonts: &mut Fonts) {

@@ -1,9 +1,51 @@
-fn main() -> Result<(), embed_resource::CompilationResult> {
-    println!("cargo:rerun-if-changed=assets/icons/liveshot.rc");
-    println!("cargo:rerun-if-changed=assets/icons/liveshot.ico");
-    println!("cargo:rerun-if-changed=assets/icons/tray-light.ico");
-    println!("cargo:rerun-if-changed=assets/icons/tray-dark.ico");
+use std::{env, error::Error, fs, io, path::PathBuf};
 
+use resvg::{tiny_skia, usvg};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    prepare_toolbar_icons()?;
+
+    for file in [
+        "liveshot.rc",
+        "liveshot.ico",
+        "tray-light.ico",
+        "tray-dark.ico",
+    ] {
+        println!("cargo:rerun-if-changed=assets/icons/{file}");
+    }
     embed_resource::compile_for_everything("assets/icons/liveshot.rc", embed_resource::NONE)
-        .manifest_required()
+        .manifest_required()?;
+    Ok(())
+}
+
+fn prepare_toolbar_icons() -> Result<(), Box<dyn Error>> {
+    let output = PathBuf::from(env::var_os("OUT_DIR").ok_or("Cargo did not provide OUT_DIR")?);
+    println!("cargo:rerun-if-changed=assets/lucide");
+    for name in [
+        "move-up-right",
+        "rectangle-horizontal",
+        "pencil",
+        "type",
+        "undo-2",
+        "copy",
+        "save",
+        "x",
+    ] {
+        let input = fs::read(format!("assets/lucide/{name}.svg"))?;
+        let tree = usvg::Tree::from_data(&input, &usvg::Options::default())?;
+        let mut masks = Vec::new();
+        for side in [20, 25, 30, 40] {
+            let mut image = tiny_skia::Pixmap::new(side, side)
+                .ok_or_else(|| io::Error::other("Could not allocate Lucide mask"))?;
+            let scale = side as f32 / tree.size().width();
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_scale(scale, scale),
+                &mut image.as_mut(),
+            );
+            masks.extend(image.data().as_chunks::<4>().0.iter().map(|pixel| pixel[3]));
+        }
+        fs::write(output.join(format!("{name}.mask")), masks)?;
+    }
+    Ok(())
 }
