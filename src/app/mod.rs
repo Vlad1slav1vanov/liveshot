@@ -1,6 +1,8 @@
 mod commands;
 mod events;
 mod input;
+#[cfg(windows)]
+mod recording;
 mod shortcuts;
 
 pub(crate) use events::Event;
@@ -14,7 +16,7 @@ use crate::{
     controls::{NativeKeys, TrayIcon},
     editor::Editor,
     model::{Command, Point},
-    settings::Settings,
+    settings::{SHORTCUT_COUNT, Settings},
     window::WindowUi,
 };
 use anyhow::Result;
@@ -63,9 +65,9 @@ struct App {
     keys: Option<NativeKeys>,
     #[cfg(target_os = "linux")]
     portal: Option<tokio::sync::mpsc::UnboundedSender<()>>,
-    labels: [String; 2],
+    labels: [String; SHORTCUT_COUNT],
     recording: Option<ShortcutEdit>,
-    binding_error: Option<(usize, String)>,
+    binding_errors: [Option<String>; SHORTCUT_COUNT],
 
     settings: Settings,
     config: PathBuf,
@@ -75,6 +77,10 @@ struct App {
     ui: Option<WindowUi>,
     editor: Option<Editor>,
     busy: bool,
+    #[cfg(windows)]
+    gif: recording::Recording,
+    #[cfg(windows)]
+    next_recording_id: u64,
 
     pointer: Point,
     pressed: bool,
@@ -97,9 +103,9 @@ impl App {
             keys: None,
             #[cfg(target_os = "linux")]
             portal: None,
-            labels: ["Не назначено".into(), "Не назначено".into()],
+            labels: std::array::from_fn(|_| "Не назначено".into()),
             recording: None,
-            binding_error: None,
+            binding_errors: Default::default(),
             settings,
             config,
             #[cfg(target_os = "linux")]
@@ -107,6 +113,10 @@ impl App {
             ui: None,
             editor: None,
             busy: false,
+            #[cfg(windows)]
+            gif: recording::Recording::Idle,
+            #[cfg(windows)]
+            next_recording_id: 0,
             pointer: Point::default(),
             pressed: false,
             modifiers: ModifiersState::empty(),
@@ -154,11 +164,14 @@ impl App {
     }
 
     fn close(&mut self) {
+        #[cfg(windows)]
+        if matches!(self.gif, recording::Recording::Selecting(_)) {
+            self.gif = recording::Recording::Idle;
+        }
         self.ui = None;
         self.editor = None;
         self.pressed = false;
         self.recording = None;
-        self.binding_error = None;
         self.notice.clear();
         self.modifiers = ModifiersState::empty();
     }
@@ -193,9 +206,7 @@ impl App {
                 &self.labels,
                 self.recording.as_ref().map(ShortcutEdit::label),
                 can_bind,
-                self.binding_error
-                    .as_ref()
-                    .map(|(index, message)| (*index, message.as_str())),
+                &self.binding_errors,
                 notice,
             )?;
         }

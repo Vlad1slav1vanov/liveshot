@@ -7,10 +7,23 @@ use tiny_skia::Pixmap;
 
 pub fn save(dir: &Path, image: &Pixmap) -> Result<PathBuf> {
     let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    write_unique(dir, &format!("Liveshot-{time}"), |out| {
+    write_unique(dir, &format!("Liveshot-{time}"), "png", |out| {
         encode_png(out, image)
     })
     .with_context(|| format!("Не удалось сохранить снимок в {}", dir.display()))
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn save_gif(
+    dir: &Path,
+    encode: impl FnOnce(&mut dyn Write) -> Result<()>,
+) -> Result<PathBuf> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let stem = format!("Liveshot-{time}");
+    write_unique(dir, &stem, "gif", encode).with_context(|| {
+        let suggested_path = dir.join(format!("{stem}.gif"));
+        format!("Не удалось сохранить GIF в {}", suggested_path.display())
+    })
 }
 
 pub(crate) fn suggested_name() -> Result<String> {
@@ -68,15 +81,16 @@ fn encode_png(out: &mut dyn Write, image: &Pixmap) -> Result<()> {
 fn write_unique(
     dir: &Path,
     stem: &str,
+    extension: &str,
     encode: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<PathBuf> {
     let mut temp = write_temp(dir, encode)?;
 
     for number in 0u64.. {
         let name = if number == 0 {
-            format!("{stem}.png")
+            format!("{stem}.{extension}")
         } else {
-            format!("{stem}-{number}.png")
+            format!("{stem}-{number}.{extension}")
         };
         let path = dir.join(name);
 
@@ -127,13 +141,30 @@ mod tests {
         let mut second_image = image.clone();
         second_image.fill(tiny_skia::Color::WHITE);
 
-        let other = write_unique(dir.path(), stem, |w| {
+        let other = write_unique(dir.path(), stem, "png", |w| {
             Ok(w.write_all(&second_image.encode_png()?)?)
         })
         .unwrap();
         assert_eq!(Pixmap::load_png(&other).unwrap(), second_image);
         assert_ne!(other, path);
         assert_eq!(Pixmap::load_png(path).unwrap(), image);
+    }
+
+    #[test]
+    fn gif_uses_next_free_name_without_replacing_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("Liveshot-123.gif");
+        std::fs::write(&existing, b"original recording").unwrap();
+
+        let saved = write_unique(dir.path(), "Liveshot-123", "gif", |out| {
+            out.write_all(b"new recording")?;
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(saved, dir.path().join("Liveshot-123-1.gif"));
+        assert_eq!(std::fs::read(saved).unwrap(), b"new recording");
+        assert_eq!(std::fs::read(existing).unwrap(), b"original recording");
     }
 
     #[test]
@@ -158,7 +189,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("old.png"), b"previous").unwrap();
 
-        let failure = write_unique(dir.path(), "old", |w| {
+        let failure = write_unique(dir.path(), "old", "png", |w| {
             w.write_all(b"partial")?;
             anyhow::bail!("disk full")
         });

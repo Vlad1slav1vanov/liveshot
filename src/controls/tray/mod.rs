@@ -6,6 +6,8 @@ mod windows;
 #[cfg(not(windows))]
 pub(crate) use tray_icon::{TrayIcon, tray};
 #[cfg(windows)]
+pub(crate) use windows::RecordingIndicator;
+#[cfg(windows)]
 pub(crate) use windows::tray;
 #[cfg(windows)]
 pub(crate) type TrayIcon = Box<windows::TrayIcon>;

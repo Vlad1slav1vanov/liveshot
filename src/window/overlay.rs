@@ -1,5 +1,7 @@
 mod field;
 mod palette;
+#[cfg(windows)]
+mod recording;
 
 use super::{
     Action, WindowUi,
@@ -258,6 +260,8 @@ struct Layout {
     handles: [Option<Rect>; 8],
     size: Option<SizeBadge>,
     toolbar: Toolbar,
+    #[cfg(windows)]
+    recording: Option<recording::Controls>,
     draft: Option<(u64, Rect)>,
     text: Option<Field>,
     palette: Option<PaletteLayout>,
@@ -279,13 +283,21 @@ impl Layout {
             let end = view.screen(Point::new(rect.right() as f32, rect.bottom() as f32));
             Rect::from_ltrb(start.x, start.y, end.x, end.y)
         });
-        let toolbar = Toolbar::layout(
-            editor,
-            selection,
-            window.width() as f32,
-            window.height() as f32,
-            scale,
-        );
+        #[cfg(windows)]
+        let gif_selection = editor.gif_selection;
+        #[cfg(not(windows))]
+        let gif_selection = false;
+        let toolbar = if gif_selection {
+            Toolbar::default()
+        } else {
+            Toolbar::layout(
+                editor,
+                selection,
+                window.width() as f32,
+                window.height() as f32,
+                scale,
+            )
+        };
         let handles = Handle::ALL.map(|handle| {
             let at = view.screen(handle.center(editor.rect?));
             let radius = (4. * scale).round().max(2.);
@@ -294,6 +306,18 @@ impl Layout {
         let size = selection
             .zip(editor.rect)
             .and_then(|(selection, source)| SizeBadge::new(source, selection, window, scale));
+        #[cfg(windows)]
+        let recording = if gif_selection {
+            recording::Controls::new(
+                window,
+                scale,
+                selection.is_some() && editor.selection_confirmed(),
+                handles,
+                size.as_ref().map(|size| size.bounds),
+            )
+        } else {
+            None
+        };
         let text = editor.text_field().and_then(|(point, value, edit, size)| {
             Field::caption(
                 window,
@@ -316,6 +340,8 @@ impl Layout {
             handles,
             size,
             toolbar,
+            #[cfg(windows)]
+            recording,
             draft: if text.is_some() {
                 None
             } else {
@@ -328,11 +354,15 @@ impl Layout {
     }
 
     fn targets(&self) -> impl Iterator<Item = Target> + '_ {
-        self.text
+        let targets = self
+            .text
             .iter()
             .map(|field| Target::pointer(field.bounds, Action::TextField))
             .chain(self.toolbar.targets())
-            .chain(self.palette.iter().flat_map(PaletteLayout::hits))
+            .chain(self.palette.iter().flat_map(PaletteLayout::hits));
+        #[cfg(windows)]
+        let targets = targets.chain(self.recording.iter().flat_map(recording::Controls::targets));
+        targets
     }
 
     fn update_controls(
@@ -347,6 +377,11 @@ impl Layout {
         state.sync_hover(pointer.and_then(|point| target_at(targets, point)), now);
         for button in self.toolbar.slots.iter_mut().flatten() {
             button.visual = state.visual(button.target, now);
+        }
+        #[cfg(windows)]
+        if let Some(recording) = &mut self.recording {
+            recording.update(state, now);
+            return;
         }
         self.tooltip = state.tooltip(now).and_then(|action| {
             let target = targets
@@ -410,6 +445,12 @@ impl Layout {
             if old != new {
                 damage.add(old.and_then(|button| clip(button.target.bounds)));
                 damage.add(new.and_then(|button| clip(button.target.bounds)));
+            }
+        }
+        #[cfg(windows)]
+        if self.recording != previous.recording {
+            for controls in [&self.recording, &previous.recording].into_iter().flatten() {
+                damage.add(clip(controls.bounds));
             }
         }
         if self.tooltip != previous.tooltip {
@@ -536,6 +577,12 @@ impl Layout {
             {
                 paint_toolbar_button(patch, button, icon, self.scale);
             }
+        }
+        #[cfg(windows)]
+        if let Some(recording) = &self.recording
+            && patch.intersects(recording.bounds)
+        {
+            recording.paint(patch, fonts);
         }
         if let Some(palette) = &self.palette
             && patch.intersects(palette.bounds)

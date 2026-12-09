@@ -19,6 +19,12 @@ pub(crate) enum Event {
     Menu(Command),
     Hotkey(u32),
     Captured(Command, Result<Option<Capture>>),
+    #[cfg(windows)]
+    GifSelection(Result<(Capture, crate::capture::RecordingDisplay)>),
+    #[cfg(windows)]
+    GifStarted(u64),
+    #[cfg(windows)]
+    GifFinished(u64, Result<PathBuf>),
     EditorFonts(WindowId, Box<Fonts>, Option<(u64, u64)>),
     Saved(Result<PathBuf>),
     #[cfg(target_os = "linux")]
@@ -45,10 +51,14 @@ impl ApplicationHandler<Event> for App {
 
         self.initialize_shortcuts();
 
+        let shortcut_errors = self.binding_errors.iter().any(Option::is_some);
         if let Some(cmd) = self.initial.take() {
             self.command(el, cmd, false);
-        } else if !self.notice.is_empty() || self.tray.is_none() {
+        } else if !self.notice.is_empty() || self.tray.is_none() || shortcut_errors {
             self.show_settings(el);
+            if shortcut_errors && let Some(ui) = &mut self.ui {
+                ui.change_page(crate::window::SettingsPage::Shortcuts);
+            }
         }
     }
 
@@ -59,6 +69,12 @@ impl ApplicationHandler<Event> for App {
             Event::Menu(cmd) => self.command(el, cmd, true),
             Event::Hotkey(id) => self.hotkey(el, id),
             Event::Captured(cmd, result) => self.captured(el, cmd, result),
+            #[cfg(windows)]
+            Event::GifSelection(result) => self.gif_selection(el, result),
+            #[cfg(windows)]
+            Event::GifStarted(id) => self.gif_started(id),
+            #[cfg(windows)]
+            Event::GifFinished(id, result) => self.gif_finished(el, id, result),
             Event::EditorFonts(window, fonts, timing) => {
                 if let Some(ui) = &mut self.ui
                     && ui.window.id() == window

@@ -38,6 +38,8 @@ pub enum Action {
     #[cfg(windows)]
     Copy,
     Save,
+    #[cfg(windows)]
+    StartRecording,
     Close,
     TextField,
     PanelBackground,

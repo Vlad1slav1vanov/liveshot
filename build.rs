@@ -10,6 +10,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "liveshot.ico",
         "tray-light.ico",
         "tray-dark.ico",
+        "tray-recording.ico",
     ] {
         println!("cargo:rerun-if-changed=assets/icons/{file}");
     }

@@ -2,6 +2,7 @@ use super::ITEMS;
 use crate::{app::Event, icons, model::Command};
 use anyhow::{Context, Result, ensure};
 use std::{
+    cell::Cell,
     io,
     mem::size_of,
     ptr::{null, null_mut},
@@ -20,11 +21,22 @@ use windows_sys::{
 use winit::event_loop::EventLoopProxy;
 
 const CLICK: u32 = WM_APP + 1;
+const GIF_MENU_ID: u32 = ITEMS.len() as u32 + 1;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordingIndicator {
+    Idle,
+    Recording,
+    Saving,
+}
+
 pub struct TrayIcon {
     window: HWND,
     menu: HMENU,
     light_icon: HICON,
     dark_icon: HICON,
+    recording_icon: HICON,
+    indicator: Cell<RecordingIndicator>,
     taskbar_created: u32,
     proxy: EventLoopProxy<Event>,
 }
@@ -54,6 +66,8 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<Box<TrayIcon>> {
             menu: CreatePopupMenu(),
             light_icon: null_mut(),
             dark_icon: null_mut(),
+            recording_icon: null_mut(),
+            indicator: Cell::new(RecordingIndicator::Idle),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             proxy,
         });
@@ -65,9 +79,20 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<Box<TrayIcon>> {
                 return Err(io::Error::last_os_error().into());
             }
         }
+        if InsertMenuW(
+            tray.menu,
+            2,
+            MF_BYPOSITION | MF_STRING,
+            GIF_MENU_ID as usize,
+            w!("Записать GIF"),
+        ) == 0
+        {
+            return Err(io::Error::last_os_error()).context("Не удалось добавить команду GIF");
+        }
 
         tray.light_icon = load_icon(icons::TRAY_LIGHT)?;
         tray.dark_icon = load_icon(icons::TRAY_DARK)?;
+        tray.recording_icon = load_icon(icons::TRAY_RECORDING)?;
 
         let state = std::ptr::from_ref(tray.as_ref()) as usize;
         ensure!(
@@ -117,21 +142,50 @@ fn system_uses_light_theme() -> bool {
 }
 
 impl TrayIcon {
+    pub fn set_recording_indicator(&self, indicator: RecordingIndicator) {
+        if self.indicator.replace(indicator) == indicator {
+            return;
+        }
+        let (label, flags) = match indicator {
+            RecordingIndicator::Idle => (w!("Записать GIF"), MF_ENABLED),
+            RecordingIndicator::Recording => (w!("Остановить GIF"), MF_ENABLED),
+            RecordingIndicator::Saving => (w!("Сохранение GIF…"), MF_GRAYED),
+        };
+        unsafe {
+            ModifyMenuW(
+                self.menu,
+                GIF_MENU_ID,
+                MF_BYCOMMAND | MF_STRING | flags,
+                GIF_MENU_ID as usize,
+                label,
+            );
+            Shell_NotifyIconW(NIM_MODIFY, &self.data());
+        }
+    }
+
     fn data(&self) -> NOTIFYICONDATAW {
+        let indicator = self.indicator.get();
         let mut data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.window,
             uID: 1,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: CLICK,
-            hIcon: if system_uses_light_theme() {
+            hIcon: if indicator == RecordingIndicator::Recording {
+                self.recording_icon
+            } else if system_uses_light_theme() {
                 self.light_icon
             } else {
                 self.dark_icon
             },
             ..Default::default()
         };
-        for (c, slot) in "Liveshot".encode_utf16().zip(&mut data.szTip) {
+        let tooltip = match indicator {
+            RecordingIndicator::Idle => "Liveshot",
+            RecordingIndicator::Recording => "Liveshot · Запись GIF",
+            RecordingIndicator::Saving => "Liveshot · Сохранение GIF",
+        };
+        for (c, slot) in tooltip.encode_utf16().zip(&mut data.szTip) {
             *slot = c;
         }
         data
@@ -145,6 +199,7 @@ impl TrayIcon {
             }
 
             SetForegroundWindow(self.window);
+            let indicator = self.indicator.get();
             let id = TrackPopupMenu(
                 self.menu,
                 TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -156,7 +211,19 @@ impl TrayIcon {
             );
             PostMessageW(self.window, WM_NULL, 0, 0);
 
-            if let Some((command, _, _)) = id.checked_sub(1).and_then(|i| ITEMS.get(i as usize)) {
+            if id == GIF_MENU_ID as i32 {
+                if self.indicator.get() != indicator {
+                    return;
+                }
+                let command = match indicator {
+                    RecordingIndicator::Idle => Command::Gif,
+                    RecordingIndicator::Recording => Command::StopGif,
+                    RecordingIndicator::Saving => return,
+                };
+                let _ = self.proxy.send_event(Event::Menu(command));
+            } else if let Some((command, _, _)) =
+                id.checked_sub(1).and_then(|i| ITEMS.get(i as usize))
+            {
                 let _ = self.proxy.send_event(Event::Menu(*command));
             }
         }
@@ -208,7 +275,7 @@ impl Drop for TrayIcon {
             if !self.menu.is_null() {
                 DestroyMenu(self.menu);
             }
-            for icon in [self.light_icon, self.dark_icon] {
+            for icon in [self.light_icon, self.dark_icon, self.recording_icon] {
                 if !icon.is_null() {
                     DestroyIcon(icon);
                 }

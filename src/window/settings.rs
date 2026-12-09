@@ -3,7 +3,10 @@ use super::{
     controls::{Group, Target, step, target_at},
     widgets::{ACCENT, INK, outline, rgb},
 };
-use crate::model::Command;
+use crate::{
+    model::Command,
+    settings::{SHORTCUT_COUNT, SHORTCUTS},
+};
 use anyhow::Result;
 use std::time::Instant;
 use tiny_skia::Rect;
@@ -13,6 +16,8 @@ const MARGIN: f32 = 24.;
 const PATH_LINES: usize = 4;
 const MUTED: [u8; 3] = [77, 89, 104];
 const ERROR: [u8; 3] = [162, 46, 37];
+const SHORTCUT_TOP: f32 = 143.;
+const SHORTCUT_SPACING: f32 = if cfg!(windows) { 62. } else { 70. };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SettingsPage {
@@ -54,7 +59,7 @@ fn buttons<'a>(
     page: SettingsPage,
     scale: f32,
     height: f32,
-    keys: &'a [String; 2],
+    keys: &'a [String; SHORTCUT_COUNT],
     recording: Option<(usize, &'a str)>,
     can_bind: bool,
     path_offset: (usize, usize),
@@ -136,7 +141,12 @@ fn buttons<'a>(
                     .filter(|&(active, _)| index == active)
                     .map_or(key.as_str(), |(_, label)| label);
                 add(
-                    [162., 143. + 70. * index as f32, 326., 34.],
+                    [
+                        162.,
+                        SHORTCUT_TOP + SHORTCUT_SPACING * index as f32,
+                        326.,
+                        34.,
+                    ],
                     value,
                     Action::Key(index),
                     Style::Secondary,
@@ -183,10 +193,10 @@ impl WindowUi {
     pub fn present_settings(
         &mut self,
         path: &str,
-        keys: &[String; 2],
+        keys: &[String; SHORTCUT_COUNT],
         recording: Option<(usize, &str)>,
         can_bind: bool,
-        binding_error: Option<(usize, &str)>,
+        binding_errors: &[Option<String>; SHORTCUT_COUNT],
         notice: &str,
     ) -> Result<()> {
         self.prepare()?;
@@ -256,12 +266,12 @@ impl WindowUi {
                 }
             }
             SettingsPage::Shortcuts => {
-                for (index, label) in ["Область", "Весь экран"].into_iter().enumerate()
-                {
-                    self.label(MARGIN, 149. + 70. * index as f32, label, 15., INK);
-                }
-                if let Some((index, error)) = binding_error {
-                    self.label(162., 180. + 70. * index as f32, error, 13., ERROR);
+                for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+                    let top = SHORTCUT_TOP + SHORTCUT_SPACING * index as f32;
+                    self.label(MARGIN, top + 6., shortcut.label(), 15., INK);
+                    if let Some(error) = &binding_errors[index] {
+                        self.label(162., top + 37., error, 13., ERROR);
+                    }
                 }
                 if let Some((_, label)) = recording {
                     let hint = if label == "Нажмите сочетание…" {
@@ -269,7 +279,9 @@ impl WindowUi {
                     } else {
                         "Введите, например, Ctrl+Alt+F8 и нажмите Enter."
                     };
-                    self.label(MARGIN, 286., hint, 13., MUTED);
+                    let hint_top =
+                        SHORTCUT_TOP + SHORTCUT_SPACING * (SHORTCUT_COUNT - 1) as f32 + 55.;
+                    self.label(MARGIN, hint_top.max(286.), hint, 13., MUTED);
                 }
             }
         }
@@ -479,7 +491,7 @@ mod tests {
     #[test]
     fn tab_switches_to_the_first_shortcut_and_back_to_the_selected_tab() {
         use super::super::controls::Interaction;
-        let keys = ["Ctrl+1".into(), "Ctrl+2".into()];
+        let keys = std::array::from_fn(|i| format!("Ctrl+{}", i + 1));
         let page = SettingsPage::Capture;
         let targets: Vec<_> = buttons(page, 1., 400., &keys, None, true, (0, 0))
             .into_iter()
@@ -518,6 +530,32 @@ mod tests {
         assert_eq!(state.focus, selection);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn tab_reaches_the_gif_shortcut_and_enter_selects_it() {
+        use super::super::controls::Interaction;
+        let keys = std::array::from_fn(|i| format!("Ctrl+{}", i + 1));
+        let page = SettingsPage::Shortcuts;
+        let targets: Vec<_> = buttons(page, 1., 380., &keys, None, true, (0, 0))
+            .into_iter()
+            .map(|button| button.target)
+            .collect();
+        let gif = SHORTCUTS
+            .iter()
+            .position(|shortcut| shortcut.command() == Command::Gif)
+            .unwrap();
+        assert_eq!(SHORTCUTS[gif].label(), "Запись GIF");
+        let mut state = Interaction::default();
+        state.keyboard_focus(Some(Action::Tab(page)));
+        for _ in 0..=gif {
+            settings_key(&targets, &mut state, page, NamedKey::Tab, false, false);
+        }
+        assert_eq!(
+            settings_key(&targets, &mut state, page, NamedKey::Enter, false, false),
+            (true, Some(Action::Key(gif)))
+        );
+    }
+
     #[test]
     fn long_cyrillic_path_wraps_without_losing_any_characters() {
         let path = format!("C:/{}", "Изображения/Снимки/".repeat(24));
@@ -531,7 +569,7 @@ mod tests {
 
     #[test]
     fn only_the_current_settings_page_provides_controls() {
-        let keys = ["Ctrl+1".into(), "Ctrl+2".into()];
+        let keys = std::array::from_fn(|i| format!("Ctrl+{}", i + 1));
         let capture = buttons(SettingsPage::Capture, 1., 400., &keys, None, true, (0, 0));
         let shortcuts = buttons(SettingsPage::Shortcuts, 1., 400., &keys, None, true, (0, 0));
         assert!(

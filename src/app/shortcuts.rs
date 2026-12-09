@@ -3,7 +3,7 @@ use super::App;
 use crate::{capture, portals};
 use crate::{
     controls::{BindingConflict, NativeKeys},
-    model::Command,
+    settings::SHORTCUTS,
     window::Action,
 };
 use anyhow::{Context, Result};
@@ -37,9 +37,11 @@ impl App {
 
         match NativeKeys::new(self.proxy.clone()) {
             Ok(mut keys) => {
-                for (i, value) in self.settings.hotkeys().iter().enumerate() {
-                    if let Err(e) = keys.bind(i, value) {
-                        self.notice = format!("Сочетание {value} недоступно: {e}");
+                for (i, shortcut) in SHORTCUTS.iter().enumerate() {
+                    let value = shortcut.binding(&self.settings);
+                    if let Err(e) = keys.bind(i, value, || Ok(())) {
+                        eprintln!("Сочетание {value} недоступно: {e:#}");
+                        self.binding_errors[i] = Some(e.to_string());
                     }
                     self.labels[i] = keys.label(i);
                 }
@@ -55,10 +57,10 @@ impl App {
         };
 
         if let Some(recording) = &self.recording {
-            if command == [Command::Area, Command::Full][recording.index] {
+            if command == SHORTCUTS[recording.index].command() {
                 self.cancel_binding();
             } else {
-                self.show_binding_conflict(recording.index);
+                self.fail_binding(recording.index, BindingConflict::Command.to_string());
             }
             return;
         }
@@ -67,9 +69,11 @@ impl App {
     }
 
     pub(super) fn start_binding(&mut self, index: usize) {
-        if self.keys.is_some() {
+        if let Some(keys) = &self.keys {
             self.recording = Some(ShortcutEdit { index, typed: None });
-            self.binding_error = None;
+            if keys.is_bound(index) {
+                self.binding_errors[index] = None;
+            }
             if let Some(ui) = &mut self.ui {
                 ui.focus_control(Action::Key(index));
             }
@@ -82,13 +86,20 @@ impl App {
     }
 
     pub(super) fn cancel_binding(&mut self) {
-        self.recording = None;
-        self.binding_error = None;
+        if let Some(recording) = self.recording.take()
+            && self
+                .keys
+                .as_ref()
+                .is_some_and(|keys| keys.is_bound(recording.index))
+        {
+            self.binding_errors[recording.index] = None;
+        }
         self.redraw();
     }
 
-    fn show_binding_conflict(&mut self, index: usize) {
-        self.binding_error = Some((index, BindingConflict.to_string()));
+    fn fail_binding(&mut self, index: usize, message: String) {
+        self.recording = None;
+        self.binding_errors[index] = Some(message);
         self.redraw();
     }
 
@@ -97,30 +108,22 @@ impl App {
             .keys
             .as_mut()
             .context("Глобальные сочетания недоступны")?;
-
-        if let Err(error) = keys.bind(i, &value) {
-            if error.is::<BindingConflict>() {
-                self.show_binding_conflict(i);
-                return Ok(());
-            }
-            return Err(error.context("Не удалось назначить сочетание"));
-        }
-
         let mut next = self.settings.clone();
-        if i == 0 {
-            next.area = value;
-        } else {
-            next.full = value;
-        }
-
-        if let Err(e) = next.write(&self.config) {
-            keys.bind(i, self.settings.hotkeys()[i])?;
-            return Err(e);
-        }
-
-        self.settings = next;
+        let result = keys.bind(i, &value, || {
+            SHORTCUTS[i].set_binding(&mut next, value.clone());
+            next.write(&self.config)
+                .context("Не удалось сохранить сочетание")?;
+            self.settings = next;
+            Ok(())
+        });
         self.labels[i] = keys.label(i);
-        self.cancel_binding();
+        match result {
+            Ok(()) => self.cancel_binding(),
+            Err(error) => {
+                eprintln!("{error:#}");
+                self.fail_binding(i, error.to_string());
+            }
+        }
         Ok(())
     }
 
@@ -142,7 +145,6 @@ impl App {
             }
 
             recording.typed = Some(String::new());
-            self.binding_error = None;
             self.redraw();
             return Ok(());
         }

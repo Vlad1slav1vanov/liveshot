@@ -14,6 +14,8 @@ mod instance;
 mod model;
 #[cfg(target_os = "linux")]
 mod portals;
+#[cfg(any(windows, test))]
+mod recording;
 mod settings;
 mod storage;
 mod window;

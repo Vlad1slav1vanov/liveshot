@@ -5,6 +5,10 @@ use tiny_skia::{IntRect, Pixmap};
 pub enum Command {
     Area,
     Full,
+    #[cfg(windows)]
+    Gif,
+    #[cfg(windows)]
+    StopGif,
     Settings,
     Quit,
 }

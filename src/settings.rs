@@ -1,3 +1,4 @@
+use crate::model::Command;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,64 @@ pub struct Settings {
     pub directory: Option<PathBuf>,
     pub area: String,
     pub full: String,
+    #[cfg(windows)]
+    pub gif: String,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Shortcut {
+    Area,
+    Full,
+    #[cfg(windows)]
+    Gif,
+}
+
+// Register the existing screenshot assignments before the new GIF default.
+pub(crate) const SHORTCUTS: &[Shortcut] = &[
+    Shortcut::Area,
+    Shortcut::Full,
+    #[cfg(windows)]
+    Shortcut::Gif,
+];
+pub(crate) const SHORTCUT_COUNT: usize = SHORTCUTS.len();
+
+impl Shortcut {
+    pub(crate) fn command(self) -> Command {
+        match self {
+            Self::Area => Command::Area,
+            Self::Full => Command::Full,
+            #[cfg(windows)]
+            Self::Gif => Command::Gif,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Area => "Область",
+            Self::Full => "Весь экран",
+            #[cfg(windows)]
+            Self::Gif => "Запись GIF",
+        }
+    }
+
+    pub(crate) fn binding(self, settings: &Settings) -> &str {
+        match self {
+            Self::Area => &settings.area,
+            Self::Full => &settings.full,
+            #[cfg(windows)]
+            Self::Gif => &settings.gif,
+        }
+    }
+
+    pub(crate) fn set_binding(self, settings: &mut Settings, value: String) {
+        let binding = match self {
+            Self::Area => &mut settings.area,
+            Self::Full => &mut settings.full,
+            #[cfg(windows)]
+            Self::Gif => &mut settings.gif,
+        };
+        *binding = value;
+    }
 }
 
 impl Default for Settings {
@@ -23,6 +82,8 @@ impl Default for Settings {
             directory: None,
             area: format!("{modifier}+KeyA"),
             full: format!("{modifier}+KeyF"),
+            #[cfg(windows)]
+            gif: "Control+Alt+KeyG".into(),
         }
     }
 }
@@ -69,9 +130,5 @@ impl Settings {
             Self::default_folder().context("Выберите папку для снимков в настройках Liveshot")?;
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         Ok(dir)
-    }
-
-    pub fn hotkeys(&self) -> [&str; 2] {
-        [&self.area, &self.full]
     }
 }

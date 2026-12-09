@@ -16,6 +16,11 @@ use winit::event_loop::ActiveEventLoop;
 
 impl App {
     pub(super) fn command(&mut self, el: &ActiveEventLoop, cmd: Command, from_menu: bool) {
+        #[cfg(windows)]
+        if self.handle_recording_command(cmd, from_menu) {
+            return;
+        }
+
         if cmd == Command::Quit {
             el.exit();
             return;
@@ -30,6 +35,12 @@ impl App {
 
         if cmd == Command::Settings {
             self.show_settings(el);
+            return;
+        }
+
+        #[cfg(windows)]
+        if cmd == Command::Gif {
+            self.select_gif(el, from_menu);
             return;
         }
 
@@ -99,31 +110,8 @@ impl App {
         match result {
             Ok(Some(frame)) if cmd == Command::Full => self.save(frame.pixels, None),
             Ok(Some(frame)) => {
-                let editor = Editor::new(frame);
-                match WindowUi::new(el, Some(&editor)) {
-                    Ok(mut ui) => {
-                        if let Some(trace) = &mut ui.trace
-                            && let Some(started) = trace_started
-                        {
-                            trace.capture_requested(started);
-                        }
-                        let window = ui.window.id();
-                        let scale = ui.window.scale_factor() as f32;
-                        let measured = ui.trace.is_some();
-                        let proxy = self.proxy.clone();
-                        let _ = std::thread::Builder::new()
-                            .name("liveshot-fonts".into())
-                            .spawn(move || {
-                                let started = measured.then(ticks);
-                                let fonts = Box::new(WindowUi::preload_editor_fonts(scale));
-                                let timing = started.map(|started| (started, ticks()));
-                                let _ = proxy.send_event(Event::EditorFonts(window, fonts, timing));
-                            });
-                        self.editor = Some(editor);
-                        self.ui = Some(ui);
-                        self.redraw();
-                    }
-                    Err(e) => self.notice(el, format!("{e:#}")),
+                if let Err(e) = self.open_editor(el, Editor::new(frame), trace_started) {
+                    self.notice(el, format!("{e:#}"));
                 }
             }
             Ok(None) => {}
@@ -137,6 +125,36 @@ impl App {
                 self.notice(el, format!("{e:#}"));
             }
         }
+    }
+
+    pub(super) fn open_editor(
+        &mut self,
+        el: &ActiveEventLoop,
+        editor: Editor,
+        trace_started: Option<u64>,
+    ) -> Result<()> {
+        let mut ui = WindowUi::new(el, Some(&editor))?;
+        if let Some(trace) = &mut ui.trace
+            && let Some(started) = trace_started
+        {
+            trace.capture_requested(started);
+        }
+        let window = ui.window.id();
+        let scale = ui.window.scale_factor() as f32;
+        let measured = ui.trace.is_some();
+        let proxy = self.proxy.clone();
+        let _ = std::thread::Builder::new()
+            .name("liveshot-fonts".into())
+            .spawn(move || {
+                let started = measured.then(ticks);
+                let fonts = Box::new(WindowUi::preload_editor_fonts(scale));
+                let timing = started.map(|started| (started, ticks()));
+                let _ = proxy.send_event(Event::EditorFonts(window, fonts, timing));
+            });
+        self.editor = Some(editor);
+        self.ui = Some(ui);
+        self.redraw();
+        Ok(())
     }
 
     pub(super) fn action(&mut self, el: &ActiveEventLoop, action: Action) -> Result<()> {
@@ -178,6 +196,8 @@ impl App {
                 }
             }
             Action::Close => self.close(),
+            #[cfg(windows)]
+            Action::StartRecording => self.start_gif()?,
             Action::PanelBackground => {}
             Action::TextField => {
                 if let (Some(editor), Some(ui)) = (&mut self.editor, &mut self.ui)

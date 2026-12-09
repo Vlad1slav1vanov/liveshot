@@ -5,6 +5,8 @@ pub(crate) const APP: u16 = 1;
 pub(crate) const TRAY_LIGHT: u16 = 2;
 #[cfg(windows)]
 pub(crate) const TRAY_DARK: u16 = 3;
+#[cfg(windows)]
+pub(crate) const TRAY_RECORDING: u16 = 4;
 
 #[cfg(not(windows))]
 pub(crate) fn png_rgba(data: &[u8]) -> anyhow::Result<(Vec<u8>, u32, u32)> {

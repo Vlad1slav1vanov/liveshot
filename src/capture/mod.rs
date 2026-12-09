@@ -10,6 +10,20 @@ mod windows;
 #[cfg(target_os = "linux")]
 mod x11;
 
+#[cfg(target_os = "windows")]
+pub use windows::{RecordingDisplay, RecordingRegion};
+
+#[cfg(target_os = "windows")]
+pub fn prepare_recording() -> impl FnOnce() -> Result<(Capture, RecordingDisplay)> + Send + 'static
+{
+    let display = RecordingDisplay::at_cursor();
+    move || {
+        let display = display?;
+        let frame = display.capture()?;
+        Ok((frame, display))
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub fn is_wayland() -> bool {
     match std::env::var("XDG_SESSION_TYPE").as_deref() {

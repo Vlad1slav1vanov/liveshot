@@ -63,6 +63,28 @@ impl App {
             return Ok(());
         };
 
+        #[cfg(windows)]
+        if editor.gif_selection {
+            if key == &Key::Named(NamedKey::Escape) {
+                self.close();
+            } else if !self.pressed
+                && !shortcut
+                && !self.modifiers.alt_key()
+                && let Key::Named(key) = *key
+                && let Some(ui) = &mut self.ui
+            {
+                let (handled, action) =
+                    ui.editor_key(key, self.modifiers.shift_key(), event.repeat);
+                if let Some(action) = action {
+                    return self.action(el, action);
+                }
+                if handled {
+                    self.redraw();
+                }
+            }
+            return Ok(());
+        }
+
         if key == &Key::Named(NamedKey::Escape) && editor.close_palette() {
             self.redraw();
             return Ok(());

@@ -52,6 +52,8 @@ pub enum EditAction {
 pub struct Editor {
     pub frame: Capture,
     pub rect: Option<IntRect>,
+    #[cfg(windows)]
+    pub(crate) gif_selection: bool,
     selection_confirmed: bool,
     pub tool: Tool,
     color: [u8; 3],
@@ -77,6 +79,8 @@ impl Editor {
         Self {
             frame,
             rect,
+            #[cfg(windows)]
+            gif_selection: false,
             selection_confirmed: rect.is_some(),
             tool: Tool::Select,
             color: PALETTE[0],
