@@ -23,11 +23,13 @@ pub(crate) enum Event {
     PickerCaptured(u64, Result<crate::capture::PickerDesktop>),
     #[cfg(windows)]
     DisplaysChanged,
-    #[cfg(windows)]
-    GifSelection(Result<(Capture, crate::capture::RecordingDisplay)>),
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    GifMenu(u32),
+    #[cfg(any(windows, target_os = "macos"))]
+    GifSelection(Result<Capture>),
+    #[cfg(any(windows, target_os = "macos"))]
     GifStarted(u64),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     GifFinished(u64, Result<PathBuf>),
     #[cfg(any(windows, target_os = "macos"))]
     VideoMenu(Result<crate::video::Target>),
@@ -89,11 +91,13 @@ impl ApplicationHandler<Event> for App {
             Event::PickerCaptured(id, result) => self.picker_captured(el, id, result),
             #[cfg(windows)]
             Event::DisplaysChanged => self.validate_picker_displays(el),
-            #[cfg(windows)]
+            #[cfg(target_os = "macos")]
+            Event::GifMenu(display) => self.gif_menu(el, display),
+            #[cfg(any(windows, target_os = "macos"))]
             Event::GifSelection(result) => self.gif_selection(el, result),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Event::GifStarted(id) => self.gif_started(id),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Event::GifFinished(id, result) => self.gif_finished(el, id, result),
             #[cfg(any(windows, target_os = "macos"))]
             Event::VideoMenu(target) => self.video_menu(el, target),
@@ -158,6 +162,14 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        if let Some(tray) = &self.tray {
+            tray.set_recording_state(
+                self.gif.stage(),
+                self.video.as_ref().map(|session| session.stage),
+                self.busy || self.editor.is_some(),
+            );
+        }
         let mut update = self.ui.as_mut().and_then(|ui| ui.control_update_at);
         if update.is_some_and(|at| Instant::now() >= at) {
             if let Some(ui) = &mut self.ui {

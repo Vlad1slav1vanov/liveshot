@@ -7,6 +7,10 @@ mod macos;
 pub(crate) fn mac_display_at_cursor() -> Result<u32> {
     macos::display_at_cursor()
 }
+#[cfg(target_os = "macos")]
+pub(crate) fn mac_capture_display(id: u32) -> Result<Capture> {
+    macos::capture_display(id)
+}
 #[cfg(target_os = "linux")]
 pub mod wayland;
 #[cfg(target_os = "windows")]
@@ -20,14 +24,9 @@ pub(crate) use windows::{PickerDesktop, capture_picker_desktop, physical_cursor}
 pub use windows::{RecordingDisplay, RecordingRegion};
 
 #[cfg(target_os = "windows")]
-pub fn prepare_recording() -> impl FnOnce() -> Result<(Capture, RecordingDisplay)> + Send + 'static
-{
+pub fn prepare_recording() -> impl FnOnce() -> Result<Capture> + Send + 'static {
     let display = RecordingDisplay::at_cursor();
-    move || {
-        let display = display?;
-        let frame = display.capture()?;
-        Ok((frame, display))
-    }
+    move || display?.capture()
 }
 
 #[cfg(target_os = "linux")]

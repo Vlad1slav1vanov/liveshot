@@ -11,6 +11,8 @@ mod windows;
 
 #[cfg(target_os = "macos")]
 use macos as platform;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::DisplayStream;
 #[cfg(windows)]
 use windows as platform;
 

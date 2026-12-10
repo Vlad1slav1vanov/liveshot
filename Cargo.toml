@@ -35,6 +35,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon = { version = "0.27", default-features = false }
+gif = { version = "0.14.2", features = ["raii_no_panic"] }
 block2 = "0.6"
 core-graphics = "0.25"
 foreign-types = "0.5"

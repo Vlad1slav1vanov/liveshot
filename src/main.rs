@@ -16,7 +16,7 @@ mod instance;
 mod model;
 #[cfg(target_os = "linux")]
 mod portals;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod recording;
 #[cfg(any(windows, target_os = "macos", test))]
 mod recording_stage;

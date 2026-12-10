@@ -9,7 +9,7 @@ pub enum Command {
     PickColor,
     #[cfg(windows)]
     Gif,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     StopGif,
     #[cfg(any(windows, target_os = "macos"))]
     Video,

@@ -32,6 +32,7 @@ impl App {
         if cmd == Command::Quit || cmd == Command::StopVideo || cmd == Command::Video && !from_menu
         {
             session.stop(cmd == Command::Quit);
+            #[cfg(windows)]
             if let Some(tray) = &self.tray {
                 tray.set_video_stage(Some(&session.stage));
             }
@@ -42,7 +43,6 @@ impl App {
     }
 
     pub(super) fn video_menu(&mut self, el: &ActiveEventLoop, target: Result<Target>) {
-        #[cfg(windows)]
         if !matches!(self.gif, super::recording::Recording::Idle) {
             return;
         }
@@ -55,7 +55,7 @@ impl App {
     }
 
     pub(super) fn start_video(&mut self, target: Target) -> Result<()> {
-        if self.video.is_some() {
+        if self.video.is_some() || !matches!(self.gif, super::recording::Recording::Idle) {
             return Ok(());
         }
         if let Some(ui) = &self.ui {
@@ -74,6 +74,7 @@ impl App {
             self.proxy.clone(),
         ) {
             Ok(session) => {
+                #[cfg(windows)]
                 if let Some(tray) = &self.tray {
                     tray.set_video_stage(Some(&session.stage));
                 }
@@ -110,6 +111,7 @@ impl App {
             && session.id == id
         {
             session.stage.started();
+            #[cfg(windows)]
             if let Some(tray) = &self.tray {
                 tray.set_video_stage(Some(&session.stage));
             }
@@ -135,6 +137,7 @@ impl App {
         let quit = session.stage.exit_requested();
         session.join();
         self.busy = false;
+        #[cfg(windows)]
         if let Some(tray) = &self.tray {
             tray.set_video_stage(None);
         }

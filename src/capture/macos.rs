@@ -36,15 +36,19 @@ pub(super) fn display_at_cursor() -> Result<u32> {
 }
 
 pub fn capture() -> Result<Capture> {
+    capture_display(display_at_cursor()?)
+}
+
+pub(super) fn capture_display(id: u32) -> Result<Capture> {
     ensure!(
         objc2::available!(macos = 14.0),
         "Liveshot requires macOS 14 or later"
     );
 
-    let id = display_at_cursor()?;
+    ensure!(id != 0, "Не удалось определить монитор меню");
     ensure!(
         ScreenCaptureAccess.preflight() || ScreenCaptureAccess.request(),
-        "Allow Liveshot in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen Liveshot."
+        "Разрешите Liveshot запись экрана и системного звука в настройках конфиденциальности macOS, затем откройте приложение снова."
     );
 
     let (send, recv) = mpsc::channel();
@@ -65,7 +69,7 @@ pub fn capture() -> Result<Capture> {
                 let display = list
                     .iter()
                     .find(|d| d.displayID() == id)
-                    .context("Monitor disconnected")?;
+                    .context("Исходный монитор отключён")?;
 
                 let filter = SCContentFilter::initWithDisplay_excludingWindows(
                     SCContentFilter::alloc(),

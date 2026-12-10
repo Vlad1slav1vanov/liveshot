@@ -13,7 +13,7 @@ pub fn save(dir: &Path, image: &Pixmap) -> Result<PathBuf> {
     .with_context(|| format!("Не удалось сохранить снимок в {}", dir.display()))
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn save_gif(
     dir: &Path,
     encode: impl FnOnce(&mut dyn Write) -> Result<()>,

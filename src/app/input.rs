@@ -63,7 +63,7 @@ impl App {
             return Ok(());
         };
 
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if editor.gif_selection {
             if key == &Key::Named(NamedKey::Escape) {
                 self.close();

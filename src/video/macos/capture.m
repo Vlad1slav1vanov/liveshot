@@ -61,7 +61,12 @@ int64_t ls_host_time(void) { return ticks(CMClockGetTime(CMClockGetHostTimeClock
 }
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     dispatch_async(self.queue, ^{
-        self.failure = [@"Монитор записи: " stringByAppendingString:error.localizedDescription];
+        if ([error.domain isEqualToString:SCStreamErrorDomain] &&
+            (error.code == SCStreamErrorNoCaptureSource || error.code == SCStreamErrorNoDisplayList)) {
+            self.failure = @"Исходный монитор записи недоступен";
+        } else {
+            self.failure = [@"Монитор записи: " stringByAppendingString:error.localizedDescription];
+        }
     });
 }
 - (void)micFailed:(NSNotification *)note {
@@ -259,10 +264,12 @@ char *ls_capture_poll(void *handle, void *ctx, FrameCallback video, AudioCallbac
         dispatch_sync(capture.queue, ^{
             frame = capture.frame;
             capture.frame = nil;
-            mic = capture.micPackets;
-            capture.micPackets = [NSMutableArray array];
-            system = capture.systemPackets;
-            capture.systemPackets = [NSMutableArray array];
+            if (audio) {
+                mic = capture.micPackets;
+                capture.micPackets = [NSMutableArray array];
+                system = capture.systemPackets;
+                capture.systemPackets = [NSMutableArray array];
+            }
             failure = capture.failure;
         });
         if (failure)

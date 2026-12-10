@@ -1,6 +1,6 @@
 mod field;
 mod palette;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod recording;
 
 use super::{
@@ -260,7 +260,7 @@ struct Layout {
     handles: [Option<Rect>; 8],
     size: Option<SizeBadge>,
     toolbar: Toolbar,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     recording: Option<recording::Controls>,
     draft: Option<(u64, Rect)>,
     text: Option<Field>,
@@ -283,9 +283,9 @@ impl Layout {
             let end = view.screen(Point::new(rect.right() as f32, rect.bottom() as f32));
             Rect::from_ltrb(start.x, start.y, end.x, end.y)
         });
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let gif_selection = editor.gif_selection;
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let gif_selection = false;
         let toolbar = if gif_selection {
             Toolbar::default()
@@ -306,7 +306,7 @@ impl Layout {
         let size = selection
             .zip(editor.rect)
             .and_then(|(selection, source)| SizeBadge::new(source, selection, window, scale));
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let recording = if gif_selection {
             recording::Controls::new(
                 window,
@@ -340,7 +340,7 @@ impl Layout {
             handles,
             size,
             toolbar,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             recording,
             draft: if text.is_some() {
                 None
@@ -360,7 +360,7 @@ impl Layout {
             .map(|field| Target::pointer(field.bounds, Action::TextField))
             .chain(self.toolbar.targets())
             .chain(self.palette.iter().flat_map(PaletteLayout::hits));
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let targets = targets.chain(self.recording.iter().flat_map(recording::Controls::targets));
         targets
     }
@@ -378,7 +378,7 @@ impl Layout {
         for button in self.toolbar.slots.iter_mut().flatten() {
             button.visual = state.visual(button.target, now);
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(recording) = &mut self.recording {
             recording.update(state, now);
             return;
@@ -447,7 +447,7 @@ impl Layout {
                 damage.add(new.and_then(|button| clip(button.target.bounds)));
             }
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self.recording != previous.recording {
             for controls in [&self.recording, &previous.recording].into_iter().flatten() {
                 damage.add(clip(controls.bounds));
@@ -578,7 +578,7 @@ impl Layout {
                 paint_toolbar_button(patch, button, icon, self.scale);
             }
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(recording) = &self.recording
             && patch.intersects(recording.bounds)
         {

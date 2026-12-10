@@ -48,7 +48,7 @@ pub enum Action {
     #[cfg(windows)]
     Copy,
     Save,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     StartRecording,
     #[cfg(any(windows, target_os = "macos"))]
     RecordVideo,

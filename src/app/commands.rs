@@ -20,7 +20,7 @@ impl App {
         if self.handle_video_command(el, cmd, from_menu) {
             return;
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self.handle_recording_command(cmd, from_menu) {
             return;
         }
@@ -50,7 +50,7 @@ impl App {
 
         #[cfg(windows)]
         if cmd == Command::Gif {
-            self.select_gif(el, from_menu);
+            self.select_gif(el, from_menu, capture::prepare_recording());
             return;
         }
 
@@ -223,7 +223,7 @@ impl App {
                 }
             }
             Action::Close => self.close(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Action::StartRecording => self.start_gif()?,
             Action::PanelBackground => {}
             Action::TextField => {

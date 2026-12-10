@@ -1,7 +1,7 @@
 use super::{App, Event};
+#[cfg(windows)]
+use crate::{controls::RecordingIndicator, model::Display};
 use crate::{
-    capture::{self, RecordingDisplay},
-    controls::RecordingIndicator,
     editor::Editor,
     model::{Capture, Command},
     recording::{Session, Stage},
@@ -12,8 +12,17 @@ use winit::event_loop::ActiveEventLoop;
 
 pub(super) enum Recording {
     Idle,
-    Selecting(RecordingDisplay),
     Active { session: Session, stage: Stage },
+}
+
+#[cfg(target_os = "macos")]
+impl Recording {
+    pub(super) fn stage(&self) -> Option<Stage> {
+        match self {
+            Self::Idle => None,
+            Self::Active { stage, .. } => Some(*stage),
+        }
+    }
 }
 
 impl App {
@@ -24,13 +33,32 @@ impl App {
 
         if stops_gif(command, from_menu) && stage.stop(command == Command::Quit) {
             session.stop();
+            #[cfg(windows)]
             self.update_recording_indicator(RecordingIndicator::Saving);
         }
         true
     }
 
-    pub(super) fn select_gif(&mut self, el: &ActiveEventLoop, from_menu: bool) {
-        let take_snapshot = capture::prepare_recording();
+    #[cfg(target_os = "macos")]
+    pub(super) fn gif_menu(&mut self, el: &ActiveEventLoop, display: u32) {
+        if self.busy
+            || self.editor.is_some()
+            || self.video.is_some()
+            || matches!(self.gif, Recording::Active { .. })
+        {
+            return;
+        }
+        self.select_gif(el, true, move || {
+            crate::capture::mac_capture_display(display)
+        });
+    }
+
+    pub(super) fn select_gif(
+        &mut self,
+        el: &ActiveEventLoop,
+        from_menu: bool,
+        take_snapshot: impl FnOnce() -> Result<Capture> + Send + 'static,
+    ) {
         let dismiss = self.ui.is_some() || from_menu;
         self.close();
         self.busy = true;
@@ -50,37 +78,44 @@ impl App {
         }
     }
 
-    pub(super) fn gif_selection(
-        &mut self,
-        el: &ActiveEventLoop,
-        result: Result<(Capture, RecordingDisplay)>,
-    ) {
+    pub(super) fn gif_selection(&mut self, el: &ActiveEventLoop, result: Result<Capture>) {
         self.busy = false;
-        match result.and_then(|(frame, display)| {
+        if let Err(error) = result.and_then(|frame| {
             let mut editor = Editor::new(frame);
             editor.gif_selection = true;
-            self.open_editor(el, editor, None)?;
-            Ok(display)
+            self.open_editor(el, editor, None)
         }) {
-            Ok(display) => self.gif = Recording::Selecting(display),
-            Err(error) => self.notice(el, format!("{error:#}")),
+            self.notice(el, format!("{error:#}"));
         }
     }
 
     pub(super) fn start_gif(&mut self) -> Result<()> {
-        let Recording::Selecting(display) = &self.gif else {
+        if self.busy || self.video.is_some() || matches!(self.gif, Recording::Active { .. }) {
+            return Ok(());
+        }
+        let Some(editor) = &self.editor else {
             return Ok(());
         };
-        let Some(rect) = self.editor.as_ref().and_then(|editor| {
-            editor
-                .rect
-                .filter(|_| !self.pressed && editor.selection_confirmed())
-        }) else {
+        let Some(rect) = editor
+            .rect
+            .filter(|_| editor.gif_selection && !self.pressed && editor.selection_confirmed())
+        else {
             return Ok(());
         };
-        let region = display.region(rect)?;
+        #[cfg(windows)]
+        let region = match &editor.frame.display {
+            Some(Display::Windows(display)) => display.region(rect)?,
+            _ => anyhow::bail!("Исходный монитор записи недоступен"),
+        };
+        #[cfg(target_os = "macos")]
+        let region = crate::recording::MacRegion::new(&editor.frame, rect)?;
 
         let ui = self.ui.as_ref().context("Окно выбора области закрыто")?;
+        #[cfg(target_os = "macos")]
+        {
+            use winit::platform::macos::WindowExtMacOS;
+            ui.window.set_simple_fullscreen(false);
+        }
         ui.window.set_visible(false);
         self.close();
 
@@ -95,6 +130,7 @@ impl App {
             session,
             stage: Stage::default(),
         };
+        #[cfg(windows)]
         self.update_recording_indicator(RecordingIndicator::Recording);
         Ok(())
     }
@@ -117,6 +153,7 @@ impl App {
             return;
         };
         session.join();
+        #[cfg(windows)]
         self.update_recording_indicator(RecordingIndicator::Idle);
 
         if let Err(error) = result {
@@ -133,6 +170,7 @@ impl App {
         }
     }
 
+    #[cfg(windows)]
     fn update_recording_indicator(&self, indicator: RecordingIndicator) {
         if let Some(tray) = &self.tray {
             tray.set_recording_indicator(indicator);
@@ -141,7 +179,12 @@ impl App {
 }
 
 fn stops_gif(command: Command, from_menu: bool) -> bool {
-    matches!(command, Command::StopGif | Command::Quit) || command == Command::Gif && !from_menu
+    match (command, from_menu) {
+        (Command::StopGif | Command::Quit, _) => true,
+        #[cfg(windows)]
+        (Command::Gif, false) => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -150,14 +193,20 @@ mod tests {
 
     #[test]
     fn only_the_recording_controls_or_quit_can_stop_a_gif() {
-        assert!(stops_gif(Command::Gif, false));
         assert!(stops_gif(Command::StopGif, true));
         assert!(stops_gif(Command::Quit, true));
-        assert!(!stops_gif(Command::Gif, true));
+        #[cfg(windows)]
+        {
+            assert!(stops_gif(Command::Gif, false));
+            assert!(!stops_gif(Command::Gif, true));
+        }
         for command in [
             Command::Area,
             Command::Full,
             Command::Settings,
+            Command::Video,
+            Command::StopVideo,
+            #[cfg(windows)]
             Command::PickColor,
         ] {
             assert!(!stops_gif(command, false));

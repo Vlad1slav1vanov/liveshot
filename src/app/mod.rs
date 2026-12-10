@@ -3,7 +3,7 @@ mod events;
 mod input;
 #[cfg(windows)]
 mod picker;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod recording;
 mod shortcuts;
 #[cfg(any(windows, target_os = "macos"))]
@@ -85,7 +85,7 @@ struct App {
     picker: picker::Picker,
     #[cfg(windows)]
     next_picker_id: u64,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     gif: recording::Recording,
     #[cfg(any(windows, target_os = "macos"))]
     video: Option<crate::video::Session>,
@@ -127,7 +127,7 @@ impl App {
             picker: picker::Picker::Idle,
             #[cfg(windows)]
             next_picker_id: 0,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             gif: recording::Recording::Idle,
             #[cfg(any(windows, target_os = "macos"))]
             video: None,
@@ -180,10 +180,6 @@ impl App {
     }
 
     fn close(&mut self) {
-        #[cfg(windows)]
-        if matches!(self.gif, recording::Recording::Selecting(_)) {
-            self.gif = recording::Recording::Idle;
-        }
         self.ui = None;
         self.editor = None;
         self.pressed = false;

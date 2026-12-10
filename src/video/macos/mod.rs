@@ -31,7 +31,7 @@ unsafe extern "C" {
         handle: *mut c_void,
         ctx: *mut c_void,
         video: VideoCallback,
-        audio: AudioCallback,
+        audio: Option<AudioCallback>,
     ) -> *mut c_char;
     fn ls_capture_close(handle: *mut c_void);
     fn ls_writer_open(
@@ -82,18 +82,21 @@ impl Drop for CaptureHandle {
     }
 }
 
-pub(super) struct Source {
+pub(crate) struct DisplayStream {
     handle: CaptureHandle,
     display_size: IntSize,
-    pub frame: Frame,
 }
 
-impl Source {
-    pub fn new(target: Target, audio: AudioSources) -> Result<Self> {
+impl DisplayStream {
+    pub(crate) fn open(
+        display: u32,
+        expected_size: Option<IntSize>,
+        audio: AudioSources,
+    ) -> Result<Self> {
         let (mut width, mut height, mut handle) = (0, 0, ptr::null_mut());
         check(unsafe {
             ls_capture_open(
-                target.display,
+                display,
                 audio.system,
                 audio.microphone,
                 &mut handle,
@@ -105,19 +108,44 @@ impl Source {
         let display_size =
             IntSize::from_wh(width, height).context("Недопустимый размер дисплея")?;
         ensure!(
-            target.expected_size.is_none_or(|size| size == display_size),
+            expected_size.is_none_or(|size| size == display_size),
             "Разрешение исходного монитора изменилось"
         );
         Ok(Self {
             handle,
             display_size,
-            frame: Frame::new(display_size, target.selection)?,
         })
+    }
+
+    pub(crate) fn poll_screen(&mut self, mut copy: impl FnMut(&[u8], usize)) -> Result<bool> {
+        let mut batch = ScreenBatch {
+            display_size: self.display_size,
+            copy: &mut copy,
+            result: Ok(false),
+        };
+        // The native poll calls back synchronously while the pixel buffer is locked.
+        check(unsafe {
+            ls_capture_poll(self.handle.0, (&raw mut batch).cast(), receive_screen, None)
+        })?;
+        batch.result
+    }
+}
+
+pub(super) struct Source {
+    stream: DisplayStream,
+    pub frame: Frame,
+}
+
+impl Source {
+    pub fn new(target: Target, audio: AudioSources) -> Result<Self> {
+        let stream = DisplayStream::open(target.display, target.expected_size, audio)?;
+        let frame = Frame::new(stream.display_size, target.selection)?;
+        Ok(Self { stream, frame })
     }
 
     pub fn poll(&mut self, mixer: &mut Mixer) -> Result<bool> {
         // Both callbacks run synchronously inside ls_capture_poll. No Rust borrow escapes.
-        let handle = self.handle.0;
+        let handle = self.stream.handle.0;
         let mut batch = Batch {
             source: self,
             mixer,
@@ -128,11 +156,36 @@ impl Source {
                 handle,
                 (&raw mut batch).cast(),
                 receive_frame,
-                receive_audio,
+                Some(receive_audio),
             )
         })?;
         batch.result
     }
+}
+
+type CopyScreen<'a> = dyn FnMut(&[u8], usize) + 'a;
+
+struct ScreenBatch<'a> {
+    display_size: IntSize,
+    copy: &'a mut CopyScreen<'a>,
+    result: Result<bool>,
+}
+
+extern "C" fn receive_screen(
+    ctx: *mut c_void,
+    pixels: *const u8,
+    stride: usize,
+    width: usize,
+    height: usize,
+) {
+    let batch = unsafe { &mut *ctx.cast::<ScreenBatch>() };
+    // The pixel buffer remains locked until this callback returns.
+    batch.result = unsafe {
+        read_bgra(pixels, stride, width, height, batch.display_size, |bytes| {
+            (batch.copy)(bytes, stride);
+            Ok(())
+        })
+    };
 }
 
 struct Batch<'a> {
@@ -150,27 +203,52 @@ extern "C" fn receive_frame(
 ) {
     let batch = unsafe { &mut *ctx.cast::<Batch>() };
     let source = &mut batch.source;
-    batch.result = (|| {
-        ensure!(
-            (width, height)
-                == (
-                    source.display_size.width() as usize,
-                    source.display_size.height() as usize
-                ),
-            "Изменился размер дисплея"
-        );
-        ensure!(
-            !pixels.is_null() && stride >= width * 4,
-            "Недопустимая поверхность экрана"
-        );
-        let bytes = unsafe { slice::from_raw_parts(pixels, stride * height) };
-        let rect = source.frame.rect;
-        let offset = rect.y() as usize * stride + rect.x() as usize * 4;
-        source
-            .frame
-            .copy_region(&bytes[offset..], stride, Rotation::Upright)?;
-        Ok(true)
-    })();
+    // The pixel buffer remains locked until this callback returns.
+    batch.result = unsafe {
+        read_bgra(
+            pixels,
+            stride,
+            width,
+            height,
+            source.stream.display_size,
+            |bytes| {
+                let rect = source.frame.rect;
+                let offset = rect.y() as usize * stride + rect.x() as usize * 4;
+                source
+                    .frame
+                    .copy_region(&bytes[offset..], stride, Rotation::Upright)
+            },
+        )
+    };
+}
+
+/// The caller must pass the base address and layout of a locked BGRA pixel buffer.
+unsafe fn read_bgra(
+    pixels: *const u8,
+    stride: usize,
+    width: usize,
+    height: usize,
+    display_size: IntSize,
+    copy: impl FnOnce(&[u8]) -> Result<()>,
+) -> Result<bool> {
+    ensure!(
+        (width, height)
+            == (
+                display_size.width() as usize,
+                display_size.height() as usize
+            ),
+        "Изменился размер дисплея"
+    );
+    let len = stride
+        .checked_mul(height)
+        .filter(|&len| len <= isize::MAX as usize)
+        .context("Недопустимый размер кадра экрана")?;
+    ensure!(
+        !pixels.is_null() && stride >= width * 4,
+        "Недопустимая поверхность экрана"
+    );
+    copy(unsafe { slice::from_raw_parts(pixels, len) })?;
+    Ok(true)
 }
 
 extern "C" fn receive_audio(

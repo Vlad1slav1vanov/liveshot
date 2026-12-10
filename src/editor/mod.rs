@@ -52,7 +52,7 @@ pub enum EditAction {
 pub struct Editor {
     pub frame: Capture,
     pub rect: Option<IntRect>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) gif_selection: bool,
     selection_confirmed: bool,
     pub tool: Tool,
@@ -79,7 +79,7 @@ impl Editor {
         Self {
             frame,
             rect,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             gif_selection: false,
             selection_confirmed: rect.is_some(),
             tool: Tool::Select,

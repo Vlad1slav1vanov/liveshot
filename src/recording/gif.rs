@@ -62,8 +62,8 @@ impl<W: Write> GifEncoder<W> {
     pub(super) fn finish(mut self, stopped_at: Duration) -> Result<()> {
         let started_at = self.first_capture.context("Запись GIF не получила кадры")?;
         let end_cs = rounded_centiseconds(stopped_at.saturating_sub(started_at));
-        // An immediate stop can arrive before the first capture completes.
-        let delay = end_cs.max(1).saturating_sub(self.pending_since_cs);
+        // A stop can round to the same centisecond as the final frame.
+        let delay = end_cs.saturating_sub(self.pending_since_cs).max(1);
         self.write_pending(delay)?;
         self.encoder
             .into_inner()
