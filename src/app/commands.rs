@@ -43,6 +43,12 @@ impl App {
         }
 
         #[cfg(windows)]
+        if cmd == Command::PickColor {
+            self.select_color(el, from_menu);
+            return;
+        }
+
+        #[cfg(windows)]
         if cmd == Command::Gif {
             self.select_gif(el, from_menu);
             return;

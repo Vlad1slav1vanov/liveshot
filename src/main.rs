@@ -5,6 +5,8 @@
 
 mod app;
 mod capture;
+#[cfg(any(windows, test))]
+mod color_picker;
 mod controls;
 mod editor;
 mod fonts;

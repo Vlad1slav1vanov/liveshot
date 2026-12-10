@@ -6,8 +6,8 @@ use windows_sys::Win32::{
     Graphics::Gdi::{BI_RGB, BITMAPINFOHEADER},
     System::{
         DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
-        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
-        Ole::CF_DIB,
+        Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock},
+        Ole::{CF_DIB, CF_UNICODETEXT},
     },
 };
 use winit::{
@@ -16,14 +16,21 @@ use winit::{
 };
 
 pub(crate) fn copy(window: &Window, image: &Pixmap) -> Result<()> {
+    publish(owner(window)?, CF_DIB, ClipboardMemory::image(image)?)
+}
+
+pub(crate) fn copy_text(window: &Window, text: &str) -> Result<()> {
+    publish(owner(window)?, CF_UNICODETEXT, ClipboardMemory::text(text)?)
+}
+
+fn owner(window: &Window) -> Result<HWND> {
     let RawWindowHandle::Win32(handle) = window.window_handle()?.as_raw() else {
         bail!("Нет дескриптора окна Windows");
     };
-    publish(handle.hwnd.get() as HWND, image)
+    Ok(handle.hwnd.get() as HWND)
 }
 
-fn publish(owner: HWND, image: &Pixmap) -> Result<()> {
-    let data = Dib::new(image)?;
+fn publish(owner: HWND, format: u16, data: ClipboardMemory) -> Result<()> {
     if unsafe { OpenClipboard(owner) } == 0 {
         return Err(io::Error::last_os_error()).context("Не удалось открыть буфер обмена");
     }
@@ -31,8 +38,9 @@ fn publish(owner: HWND, image: &Pixmap) -> Result<()> {
     if unsafe { EmptyClipboard() } == 0 {
         return Err(io::Error::last_os_error()).context("Не удалось очистить буфер обмена");
     }
-    if unsafe { SetClipboardData(u32::from(CF_DIB), data.0) }.is_null() {
-        return Err(io::Error::last_os_error()).context("Не удалось записать изображение в буфер");
+    if unsafe { SetClipboardData(u32::from(format), data.0) }.is_null() {
+        return Err(io::Error::last_os_error())
+            .context("Не удалось записать данные в буфер обмена");
     }
 
     // Windows owns the movable block after a successful SetClipboardData.
@@ -48,10 +56,36 @@ impl Drop for Open {
     }
 }
 
-struct Dib(HGLOBAL);
+struct ClipboardMemory(HGLOBAL);
 
-impl Dib {
-    fn new(image: &Pixmap) -> Result<Self> {
+impl ClipboardMemory {
+    fn write(len: usize, write: impl FnOnce(&mut [u8])) -> Result<Self> {
+        let block = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, len) };
+        if block.is_null() {
+            return Err(io::Error::last_os_error())
+                .context("Не удалось выделить память для буфера обмена");
+        }
+        let data = Self(block);
+        let pointer = unsafe { GlobalLock(data.0) }.cast::<u8>();
+        if pointer.is_null() {
+            return Err(io::Error::last_os_error()).context("Не удалось записать данные буфера");
+        }
+        let bytes = unsafe { slice::from_raw_parts_mut(pointer, len) };
+        write(bytes);
+        unsafe { GlobalUnlock(data.0) };
+        Ok(data)
+    }
+
+    fn text(text: &str) -> Result<Self> {
+        let utf16: Vec<_> = text.encode_utf16().chain([0]).collect();
+        Self::write(std::mem::size_of_val(utf16.as_slice()), |bytes| {
+            for (dest, word) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(utf16) {
+                *dest = word.to_le_bytes();
+            }
+        })
+    }
+
+    fn image(image: &Pixmap) -> Result<Self> {
         let header = BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
             biWidth: i32::try_from(image.width())?,
@@ -63,35 +97,18 @@ impl Dib {
             ..Default::default()
         };
         let len = size_of::<BITMAPINFOHEADER>() + image.data().len();
-        let block = unsafe { GlobalAlloc(GMEM_MOVEABLE, len) };
-        if block.is_null() {
-            return Err(io::Error::last_os_error())
-                .context("Не удалось выделить память для снимка");
-        }
-        let data = Self(block);
-        let pointer = unsafe { GlobalLock(data.0) }.cast::<u8>();
-        if pointer.is_null() {
-            return Err(io::Error::last_os_error()).context("Не удалось записать данные снимка");
-        }
-
-        // The freshly allocated block has room for the header and every source pixel.
-        unsafe { ptr::write_unaligned(pointer.cast::<BITMAPINFOHEADER>(), header) };
-        let output = unsafe {
-            slice::from_raw_parts_mut(
-                pointer.add(size_of::<BITMAPINFOHEADER>()),
-                image.data().len(),
-            )
-        };
-        for (out, pixel) in output.as_chunks_mut::<4>().0.iter_mut().zip(image.pixels()) {
-            let pixel = pixel.demultiply();
-            *out = [pixel.blue(), pixel.green(), pixel.red(), pixel.alpha()];
-        }
-        unsafe { GlobalUnlock(data.0) };
-        Ok(data)
+        Self::write(len, |bytes| {
+            let (header_bytes, output) = bytes.split_at_mut(size_of::<BITMAPINFOHEADER>());
+            unsafe { ptr::write_unaligned(header_bytes.as_mut_ptr().cast(), header) };
+            for (out, pixel) in output.as_chunks_mut::<4>().0.iter_mut().zip(image.pixels()) {
+                let pixel = pixel.demultiply();
+                *out = [pixel.blue(), pixel.green(), pixel.red(), pixel.alpha()];
+            }
+        })
     }
 }
 
-impl Drop for Dib {
+impl Drop for ClipboardMemory {
     fn drop(&mut self) {
         unsafe { GlobalFree(self.0) };
     }
@@ -126,6 +143,16 @@ mod tests {
     #[test]
     #[ignore = "run alone because it temporarily switches this test process to a private window station"]
     fn image_remains_in_the_native_clipboard_after_its_owner_window_closes() -> Result<()> {
+        on_private_station(round_trip_image)
+    }
+
+    #[test]
+    #[ignore = "run alone because it temporarily switches this test process to a private window station"]
+    fn picker_hex_remains_in_the_native_clipboard_after_its_owner_window_closes() -> Result<()> {
+        on_private_station(round_trip_text)
+    }
+
+    fn on_private_station(test: impl FnOnce() -> Result<()>) -> Result<()> {
         let previous = unsafe { GetProcessWindowStation() };
         let previous_desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
         let station = unsafe { CreateWindowStationW(ptr::null(), 0, GENERIC_ALL, ptr::null()) };
@@ -155,7 +182,7 @@ mod tests {
             let result = if desktop.is_null() || unsafe { SetThreadDesktop(desktop) } == 0 {
                 Err(io::Error::last_os_error()).context("activate private desktop")
             } else {
-                round_trip()
+                test()
             };
             unsafe {
                 SetProcessWindowStation(previous);
@@ -184,7 +211,7 @@ mod tests {
         read != 0 && flags.dwFlags & WSF_VISIBLE as u32 == 0
     }
 
-    fn round_trip() -> Result<()> {
+    fn round_trip_image() -> Result<()> {
         let mut pixels = Pixmap::new(700, 400).context("test frame")?;
         pixels.fill(tiny_skia::Color::WHITE);
         let mut editor = Editor::new(Capture {
@@ -199,6 +226,46 @@ mod tests {
         editor.release(Point::new(120., 70.));
         let image = editor.export(&mut Fonts::default()).context("test crop")?;
 
+        publish_from_test_window(CF_DIB, ClipboardMemory::image(&image)?)?;
+        unsafe {
+            ensure!(
+                OpenClipboard(ptr::null_mut()) != 0,
+                "read clipboard: {}",
+                io::Error::last_os_error()
+            );
+            let _clipboard = Open;
+            let memory = GetClipboardData(u32::from(CF_DIB));
+            ensure!(!memory.is_null(), "no clipboard image after owner closed");
+            let dib = GlobalLock(memory).cast::<u8>();
+            ensure!(!dib.is_null(), "read clipboard DIB");
+            let header = ptr::read_unaligned(dib.cast::<BITMAPINFOHEADER>());
+            let pixels = dib.add(size_of::<BITMAPINFOHEADER>());
+            let sample = ptr::read_unaligned(pixels.add((40 * 500 + 50) * 4).cast::<[u8; 4]>());
+            GlobalUnlock(memory);
+            assert_eq!((header.biWidth, header.biHeight), (500, -200));
+            assert_eq!(sample, [58, 65, 242, 255]);
+        }
+        Ok(())
+    }
+
+    fn round_trip_text() -> Result<()> {
+        let text = "#2D7FF9";
+        publish_from_test_window(CF_UNICODETEXT, ClipboardMemory::text(text)?)?;
+        unsafe {
+            ensure!(OpenClipboard(ptr::null_mut()) != 0, "read clipboard");
+            let _clipboard = Open;
+            let memory = GetClipboardData(u32::from(CF_UNICODETEXT));
+            ensure!(!memory.is_null(), "no clipboard text after owner closed");
+            let pointer = GlobalLock(memory).cast::<u16>();
+            ensure!(!pointer.is_null(), "read clipboard UTF-16");
+            let actual = slice::from_raw_parts(pointer, text.len() + 1).to_vec();
+            GlobalUnlock(memory);
+            assert_eq!(actual, text.encode_utf16().chain([0]).collect::<Vec<_>>());
+        }
+        Ok(())
+    }
+
+    fn publish_from_test_window(format: u16, data: ClipboardMemory) -> Result<()> {
         unsafe {
             let owner = CreateWindowExW(
                 0,
@@ -219,27 +286,9 @@ mod tests {
                 "clipboard owner: {}",
                 io::Error::last_os_error()
             );
-            let result = publish(owner, &image);
+            let result = publish(owner, format, data);
             DestroyWindow(owner);
-            result?;
-
-            ensure!(
-                OpenClipboard(ptr::null_mut()) != 0,
-                "read clipboard: {}",
-                io::Error::last_os_error()
-            );
-            let _clipboard = Open;
-            let memory = GetClipboardData(u32::from(CF_DIB));
-            ensure!(!memory.is_null(), "no clipboard image after owner closed");
-            let dib = GlobalLock(memory).cast::<u8>();
-            ensure!(!dib.is_null(), "read clipboard DIB");
-            let header = ptr::read_unaligned(dib.cast::<BITMAPINFOHEADER>());
-            let pixels = dib.add(size_of::<BITMAPINFOHEADER>());
-            let sample = ptr::read_unaligned(pixels.add((40 * 500 + 50) * 4).cast::<[u8; 4]>());
-            GlobalUnlock(memory);
-            assert_eq!((header.biWidth, header.biHeight), (500, -200));
-            assert_eq!(sample, [58, 65, 242, 255]);
+            result
         }
-        Ok(())
     }
 }

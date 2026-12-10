@@ -3,6 +3,8 @@ mod controls;
 mod damage;
 pub(crate) mod interaction_trace;
 mod overlay;
+#[cfg(windows)]
+pub(crate) mod picker;
 mod settings;
 mod surface;
 mod toolbar;
@@ -30,6 +32,14 @@ use winit::{
     dpi::LogicalSize,
     event_loop::ActiveEventLoop,
     window::{CursorIcon, CustomCursor, Window, WindowLevel},
+};
+
+const MIN_SETTINGS_HEIGHT: f64 = if cfg!(windows) {
+    502.
+} else if cfg!(target_os = "macos") {
+    440.
+} else {
+    380.
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,22 +128,8 @@ impl WindowUi {
     pub fn new(el: &ActiveEventLoop, editor: Option<&Editor>) -> Result<Self> {
         let mut attrs = Window::default_attributes()
             .with_title("Liveshot · Настройки")
-            .with_inner_size(LogicalSize::new(
-                560.,
-                if cfg!(any(windows, target_os = "macos")) {
-                    460.
-                } else {
-                    400.
-                },
-            ))
-            .with_min_inner_size(LogicalSize::new(
-                520.,
-                if cfg!(any(windows, target_os = "macos")) {
-                    440.
-                } else {
-                    380.
-                },
-            ));
+            .with_inner_size(LogicalSize::new(560., MIN_SETTINGS_HEIGHT + 20.))
+            .with_min_inner_size(LogicalSize::new(520., MIN_SETTINGS_HEIGHT));
 
         if let Some(editor) = editor {
             attrs = Window::default_attributes()

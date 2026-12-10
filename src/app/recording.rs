@@ -154,7 +154,12 @@ mod tests {
         assert!(stops_gif(Command::StopGif, true));
         assert!(stops_gif(Command::Quit, true));
         assert!(!stops_gif(Command::Gif, true));
-        for command in [Command::Area, Command::Full, Command::Settings] {
+        for command in [
+            Command::Area,
+            Command::Full,
+            Command::Settings,
+            Command::PickColor,
+        ] {
             assert!(!stops_gif(command, false));
         }
     }

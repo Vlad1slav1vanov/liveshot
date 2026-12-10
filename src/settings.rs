@@ -12,6 +12,8 @@ pub struct Settings {
     pub full: String,
     #[cfg(windows)]
     pub gif: String,
+    #[cfg(windows)]
+    pub picker: String,
     #[cfg(any(windows, target_os = "macos", test))]
     pub video: String,
     #[cfg(any(windows, target_os = "macos", test))]
@@ -61,6 +63,8 @@ pub(crate) enum Shortcut {
     Gif,
     #[cfg(any(windows, target_os = "macos"))]
     Video,
+    #[cfg(windows)]
+    Picker,
 }
 
 // Register existing assignments first when migrating an older profile.
@@ -71,6 +75,8 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     Shortcut::Gif,
     #[cfg(any(windows, target_os = "macos"))]
     Shortcut::Video,
+    #[cfg(windows)]
+    Shortcut::Picker,
 ];
 pub(crate) const SHORTCUT_COUNT: usize = SHORTCUTS.len();
 
@@ -83,6 +89,8 @@ impl Shortcut {
             Self::Gif => Command::Gif,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Video => Command::Video,
+            #[cfg(windows)]
+            Self::Picker => Command::PickColor,
         }
     }
 
@@ -94,6 +102,8 @@ impl Shortcut {
             Self::Gif => "Запись GIF",
             #[cfg(any(windows, target_os = "macos"))]
             Self::Video => "Запись экрана",
+            #[cfg(windows)]
+            Self::Picker => "Пипетка",
         }
     }
 
@@ -105,6 +115,8 @@ impl Shortcut {
             Self::Gif => &settings.gif,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Video => &settings.video,
+            #[cfg(windows)]
+            Self::Picker => &settings.picker,
         }
     }
 
@@ -116,6 +128,8 @@ impl Shortcut {
             Self::Gif => &mut settings.gif,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Video => &mut settings.video,
+            #[cfg(windows)]
+            Self::Picker => &mut settings.picker,
         };
         *binding = value;
     }
@@ -135,6 +149,8 @@ impl Default for Settings {
             full: format!("{modifier}+KeyF"),
             #[cfg(windows)]
             gif: "Control+Alt+KeyG".into(),
+            #[cfg(windows)]
+            picker: "Control+Alt+KeyC".into(),
             #[cfg(any(windows, target_os = "macos", test))]
             video: format!("{modifier}+KeyR"),
             #[cfg(any(windows, target_os = "macos", test))]

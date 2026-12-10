@@ -591,6 +591,38 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn picker_binding_and_hint_fit_at_minimum_settings_height() {
+        use super::super::{MIN_SETTINGS_HEIGHT, controls::Interaction};
+        let keys = std::array::from_fn(|i| format!("Ctrl+{}", i + 1));
+        let page = SettingsPage::Shortcuts;
+        let height = MIN_SETTINGS_HEIGHT as f32;
+        let targets: Vec<_> = buttons(page, 1.5, height, &keys, None, true, (0, 0))
+            .into_iter()
+            .map(|button| button.target)
+            .collect();
+        let picker = SHORTCUTS
+            .iter()
+            .position(|shortcut| shortcut.command() == Command::PickColor)
+            .unwrap();
+        let exit = targets
+            .iter()
+            .find(|target| target.action == Action::Command(Command::Quit))
+            .unwrap();
+        let hint_bottom = SHORTCUT_TOP + SHORTCUT_SPACING * picker as f32 + 55. + 16.;
+        assert!(hint_bottom * 1.5 < exit.bounds.top());
+        let mut focus = Interaction::default();
+        focus.keyboard_focus(Some(Action::Tab(page)));
+        for _ in 0..=picker {
+            settings_key(&targets, &mut focus, page, NamedKey::Tab, false, false);
+        }
+        assert_eq!(
+            settings_key(&targets, &mut focus, page, NamedKey::Enter, false, false),
+            (true, Some(Action::Key(picker)))
+        );
+    }
+
     #[test]
     fn long_cyrillic_path_wraps_without_losing_any_characters() {
         let path = format!("C:/{}", "Изображения/Снимки/".repeat(24));

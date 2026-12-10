@@ -27,7 +27,10 @@ pub struct RecordingDisplay {
 
 impl RecordingDisplay {
     pub(crate) fn at_cursor() -> Result<Self> {
-        let handle = monitor_handle_at_cursor()?;
+        Self::from_monitor(monitor_handle_at_cursor()?)
+    }
+
+    pub(super) fn from_monitor(handle: HMONITOR) -> Result<Self> {
         let info = monitor_info(handle)?;
         Ok(Self {
             handle: handle as usize,

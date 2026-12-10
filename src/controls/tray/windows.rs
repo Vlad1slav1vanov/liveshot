@@ -39,6 +39,7 @@ pub(crate) enum RecordingIndicator {
 const VIDEO_MENU_ID: u32 = GIF_MENU_ID + 1;
 const MIC_MENU_ID: u32 = GIF_MENU_ID + 2;
 const SYSTEM_MENU_ID: u32 = GIF_MENU_ID + 3;
+const PICKER_MENU_ID: u32 = GIF_MENU_ID + 4;
 
 pub struct TrayIcon {
     window: HWND,
@@ -108,6 +109,7 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<Box<TrayIcon>> {
             (3, VIDEO_MENU_ID, w!("Записать весь экран")),
             (4, MIC_MENU_ID, w!("Микрофон")),
             (5, SYSTEM_MENU_ID, w!("Системный звук")),
+            (6, PICKER_MENU_ID, w!("Пипетка")),
         ] {
             if InsertMenuW(
                 tray.menu,
@@ -118,7 +120,7 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<Box<TrayIcon>> {
             ) == 0
             {
                 return Err(io::Error::last_os_error())
-                    .context("Не удалось добавить управление записью");
+                    .context("Не удалось добавить команду в меню трея");
             }
         }
 
@@ -357,6 +359,8 @@ impl TrayIcon {
                 let _ = self
                     .proxy
                     .send_event(Event::Menu(Command::ToggleAudio(input)));
+            } else if id == PICKER_MENU_ID as i32 {
+                let _ = self.proxy.send_event(Event::Menu(Command::PickColor));
             } else if id == GIF_MENU_ID as i32 {
                 if self.indicator.get() != indicator {
                     return;
@@ -385,6 +389,9 @@ unsafe extern "system" fn window_proc(
     state: usize,
 ) -> LRESULT {
     let tray = unsafe { &*(state as *const TrayIcon) };
+    if msg == WM_DISPLAYCHANGE {
+        let _ = tray.proxy.send_event(Event::DisplaysChanged);
+    }
     if msg == CLICK {
         match lp as u32 {
             NIN_BALLOONUSERCLICK => {

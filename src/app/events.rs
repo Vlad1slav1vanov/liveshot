@@ -20,6 +20,10 @@ pub(crate) enum Event {
     Hotkey(u32),
     Captured(Command, Result<Option<Capture>>),
     #[cfg(windows)]
+    PickerCaptured(u64, Result<crate::capture::PickerDesktop>),
+    #[cfg(windows)]
+    DisplaysChanged,
+    #[cfg(windows)]
     GifSelection(Result<(Capture, crate::capture::RecordingDisplay)>),
     #[cfg(windows)]
     GifStarted(u64),
@@ -81,6 +85,10 @@ impl ApplicationHandler<Event> for App {
             Event::Menu(cmd) => self.command(el, cmd, true),
             Event::Hotkey(id) => self.hotkey(el, id),
             Event::Captured(cmd, result) => self.captured(el, cmd, result),
+            #[cfg(windows)]
+            Event::PickerCaptured(id, result) => self.picker_captured(el, id, result),
+            #[cfg(windows)]
+            Event::DisplaysChanged => self.validate_picker_displays(el),
             #[cfg(windows)]
             Event::GifSelection(result) => self.gif_selection(el, result),
             #[cfg(windows)]
@@ -162,6 +170,13 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(windows)]
+        if self.picker.owns_window(id) {
+            if let Err(error) = self.picker_input(el, id, event) {
+                self.fail_picker(el, error);
+            }
+            return;
+        }
         if self.ui.as_ref().is_some_and(|ui| ui.window.id() == id)
             && let Err(e) = self.window_input(el, event)
         {

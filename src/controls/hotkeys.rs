@@ -8,7 +8,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey:
 use std::fmt;
 use winit::event_loop::EventLoopProxy;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum BindingConflict {
     Command,
     System,
@@ -297,6 +297,52 @@ mod tests {
             Some(BindingConflict::Command)
         ));
         assert_eq!(shortcut_label(settings.gif.parse().unwrap()), "Ctrl+Alt+G");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn picker_default_respects_legacy_and_external_registrations() {
+        let legacy: Settings = serde_json::from_str(
+            r#"{"directory":"C:/Shots","area":"Ctrl+Alt+C","full":"Ctrl+Alt+F9","gif":"Ctrl+Alt+F8","video":"Ctrl+Alt+F7"}"#,
+        ).unwrap();
+        let picker = legacy.picker.parse().unwrap();
+        assert_eq!(shortcut_label(picker), "Ctrl+Alt+C");
+        assert_eq!(
+            legacy.directory.as_deref(),
+            Some(std::path::Path::new("C:/Shots"))
+        );
+
+        for (settings, external, expected) in [
+            (legacy, false, Some(BindingConflict::Command)),
+            (Settings::default(), true, Some(BindingConflict::System)),
+            (Settings::default(), false, None),
+        ] {
+            let registry = Registrations::default();
+            if external {
+                registry.register(picker).unwrap();
+            }
+            let mut keys = [None; SHORTCUT_COUNT];
+            for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+                let result =
+                    registry.bind(&mut keys, index, shortcut.binding(&settings), || Ok(()));
+                if shortcut.command() != Command::PickColor {
+                    result.unwrap();
+                    assert_eq!(
+                        keys[index],
+                        Some(shortcut.binding(&settings).parse().unwrap())
+                    );
+                } else if let Some(expected) = &expected {
+                    assert_eq!(
+                        result.unwrap_err().downcast_ref::<BindingConflict>(),
+                        Some(expected)
+                    );
+                    assert_eq!(keys[index], None);
+                } else {
+                    result.unwrap();
+                    assert_eq!(keys[index], Some(picker));
+                }
+            }
+        }
     }
 
     #[test]

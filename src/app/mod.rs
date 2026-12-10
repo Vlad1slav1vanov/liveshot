@@ -2,6 +2,8 @@ mod commands;
 mod events;
 mod input;
 #[cfg(windows)]
+mod picker;
+#[cfg(windows)]
 mod recording;
 mod shortcuts;
 #[cfg(any(windows, target_os = "macos"))]
@@ -80,6 +82,10 @@ struct App {
     editor: Option<Editor>,
     busy: bool,
     #[cfg(windows)]
+    picker: picker::Picker,
+    #[cfg(windows)]
+    next_picker_id: u64,
+    #[cfg(windows)]
     gif: recording::Recording,
     #[cfg(any(windows, target_os = "macos"))]
     video: Option<crate::video::Session>,
@@ -117,6 +123,10 @@ impl App {
             ui: None,
             editor: None,
             busy: false,
+            #[cfg(windows)]
+            picker: picker::Picker::Idle,
+            #[cfg(windows)]
+            next_picker_id: 0,
             #[cfg(windows)]
             gif: recording::Recording::Idle,
             #[cfg(any(windows, target_os = "macos"))]

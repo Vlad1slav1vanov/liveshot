@@ -6,6 +6,8 @@ pub enum Command {
     Area,
     Full,
     #[cfg(windows)]
+    PickColor,
+    #[cfg(windows)]
     Gif,
     #[cfg(windows)]
     StopGif,
@@ -43,6 +45,10 @@ pub struct Capture {
     pub pixels: Pixmap,
     pub display: Option<Display>,
     pub selected: bool,
+}
+
+pub(crate) fn rgb_hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

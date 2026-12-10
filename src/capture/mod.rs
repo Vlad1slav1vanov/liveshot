@@ -14,6 +14,8 @@ mod windows;
 #[cfg(target_os = "linux")]
 mod x11;
 
+#[cfg(windows)]
+pub(crate) use windows::{PickerDesktop, capture_picker_desktop, physical_cursor};
 #[cfg(target_os = "windows")]
 pub use windows::{RecordingDisplay, RecordingRegion};
 

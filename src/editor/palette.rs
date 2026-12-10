@@ -1,4 +1,5 @@
 use super::LineEdit;
+use crate::model::rgb_hex;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 pub(crate) struct Palette {
@@ -28,7 +29,7 @@ impl Palette {
             hue: (hue / 6.).rem_euclid(1.),
             saturation: if value > 0. { range / value } else { 0. },
             value,
-            hex: format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]),
+            hex: rgb_hex(rgb),
             edit: None,
             invalid: false,
         }
@@ -47,7 +48,7 @@ impl Palette {
             self.value = value;
         }
         let rgb = shade_rgb(hue_rgb(self.hue), self.saturation, self.value);
-        self.hex = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+        self.hex = rgb_hex(rgb);
         self.edit = None;
         self.invalid = false;
         rgb

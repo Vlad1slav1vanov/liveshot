@@ -1,9 +1,11 @@
 #[cfg(test)]
 mod acceptance;
+mod picker;
 mod recording;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use picker::{PickerDesktop, capture_picker_desktop, physical_cursor};
 pub use recording::{RecordingDisplay, RecordingRegion};
 
 use crate::model::{Capture, Display};
