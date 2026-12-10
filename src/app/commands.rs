@@ -233,34 +233,7 @@ impl App {
                     editor.place_text_caret(index);
                 }
             }
-            Action::Palette(part) => {
-                if let (Some(editor), Some(ui)) = (&mut self.editor, &mut self.ui) {
-                    match part {
-                        PaletteAction::Preset(index) => editor.choose_preset(index),
-                        PaletteAction::Hex => {
-                            if let Some(index) = ui.hex_index_at(self.pointer) {
-                                editor.focus_hex(index);
-                            }
-                        }
-                        PaletteAction::Hue | PaletteAction::Shade => {
-                            if let Some(bounds) = ui.hit_bounds(action) {
-                                let x = ((self.pointer.x.floor() - bounds.left())
-                                    / (bounds.width() - 1.).max(1.))
-                                .clamp(0., 1.);
-                                if part == PaletteAction::Hue {
-                                    editor.choose_gradient(Some(x), None);
-                                } else {
-                                    let y = ((self.pointer.y.floor() - bounds.top())
-                                        / (bounds.height() - 1.).max(1.))
-                                    .clamp(0., 1.);
-                                    editor.choose_gradient(None, Some((x, 1. - y)));
-                                }
-                            }
-                        }
-                        PaletteAction::Background => {}
-                    }
-                }
-            }
+            Action::Palette(part) => self.palette_action(part),
             Action::Save => self.save_area()?,
             Action::Edit(edit) => {
                 if let Some(editor) = &mut self.editor {
@@ -348,5 +321,34 @@ impl App {
         }
 
         Ok(())
+    }
+
+    fn palette_action(&mut self, part: PaletteAction) {
+        if let (Some(editor), Some(ui)) = (&mut self.editor, &mut self.ui) {
+            match part {
+                PaletteAction::Preset(index) => editor.choose_preset(index),
+                PaletteAction::Hex => {
+                    if let Some(index) = ui.hex_index_at(self.pointer) {
+                        editor.focus_hex(index);
+                    }
+                }
+                PaletteAction::Hue | PaletteAction::Shade => {
+                    if let Some(bounds) = ui.hit_bounds(Action::Palette(part)) {
+                        let x = ((self.pointer.x.floor() - bounds.left())
+                            / (bounds.width() - 1.).max(1.))
+                        .clamp(0., 1.);
+                        if part == PaletteAction::Hue {
+                            editor.choose_gradient(Some(x), None);
+                        } else {
+                            let y = ((self.pointer.y.floor() - bounds.top())
+                                / (bounds.height() - 1.).max(1.))
+                            .clamp(0., 1.);
+                            editor.choose_gradient(None, Some((x, 1. - y)));
+                        }
+                    }
+                }
+                PaletteAction::Background => {}
+            }
+        }
     }
 }

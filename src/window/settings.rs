@@ -1,5 +1,5 @@
 use super::{
-    Action, WindowUi,
+    Action, KeyOutcome, WindowUi,
     controls::{Group, Target, step, target_at},
     widgets::{ACCENT, INK, outline, rgb},
 };
@@ -180,30 +180,6 @@ fn buttons<'a>(
     buttons
 }
 
-// Keep byte offsets on character boundaries so scrolling can expose the whole path.
-fn wrap(text: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -> Vec<&str> {
-    let mut lines = Vec::new();
-    for mut rest in text.split('\n') {
-        while measure(rest) > width {
-            let mut end = rest.len();
-            for (offset, _) in rest.char_indices().skip(1) {
-                if measure(&rest[..offset]) > width {
-                    break;
-                }
-                end = offset;
-            }
-            if end == rest.len() {
-                end = rest.chars().next().map_or(end, char::len_utf8);
-            }
-            let (line, suffix) = rest.split_at(end);
-            lines.push(line);
-            rest = suffix;
-        }
-        lines.push(rest);
-    }
-    lines
-}
-
 impl WindowUi {
     #[cfg(any(windows, target_os = "macos"))]
     pub fn set_audio(&mut self, audio: crate::settings::AudioSources) {
@@ -225,9 +201,8 @@ impl WindowUi {
         let height = self.canvas.height() as f32 / scale;
         let page = self.settings_view.page;
         let path_lines = if page == SettingsPage::Capture {
-            wrap(path, (width - 2. * MARGIN - 20.) * scale, |line| {
-                self.fonts.width(line, 14. * scale)
-            })
+            self.fonts
+                .wrap(path, (width - 2. * MARGIN - 20.) * scale, 14. * scale)
         } else {
             Vec::new()
         };
@@ -306,11 +281,11 @@ impl WindowUi {
             }
         }
         if !notice.is_empty() {
-            let lines = wrap(notice, (width - 148.) * scale, |line| {
-                self.fonts.width(line, 13. * scale)
-            });
-            for (row, line) in lines.into_iter().take(2).enumerate() {
-                self.label(120., height - 41. + 15. * row as f32, line, 13., MUTED);
+            let lines = self.fonts.wrap(notice, (width - 148.) * scale, 13. * scale);
+            let rows = lines.len().min(notice_capacity(page, height));
+            let top = height - 11. - 15. * rows.max(2) as f32;
+            for (row, line) in lines.into_iter().take(rows).enumerate() {
+                self.label(120., top + 15. * row as f32, line, 13., MUTED);
             }
         }
 
@@ -470,7 +445,7 @@ impl WindowUi {
         key: NamedKey,
         backwards: bool,
         repeat: bool,
-    ) -> (bool, Option<Action>) {
+    ) -> KeyOutcome {
         settings_key(
             &self.hits,
             &mut self.interaction,
@@ -489,7 +464,7 @@ fn settings_key(
     key: NamedKey,
     backwards: bool,
     repeat: bool,
-) -> (bool, Option<Action>) {
+) -> KeyOutcome {
     let selected = Action::Tab(page);
     match key {
         NamedKey::Tab => {
@@ -501,10 +476,10 @@ fn settings_key(
                 })
                 .map(|target| target.action);
             interaction.keyboard_focus(step(stops, interaction.focus, backwards));
-            (true, None)
+            KeyOutcome::Redraw
         }
         NamedKey::ArrowLeft | NamedKey::ArrowRight if interaction.focus == Some(selected) => {
-            (true, (!repeat).then(|| Action::Tab(page.other())))
+            KeyOutcome::activate((!repeat).then(|| Action::Tab(page.other())))
         }
         NamedKey::Enter | NamedKey::Space if interaction.focus.is_some() => {
             let action = interaction.focus.filter(|&action| {
@@ -512,10 +487,28 @@ fn settings_key(
                     .iter()
                     .any(|target| target.action == action && target.enabled)
             });
-            (true, action.filter(|_| !repeat))
+            KeyOutcome::activate(action.filter(|_| !repeat))
         }
-        _ => (false, None),
+        _ => KeyOutcome::Ignored,
     }
+}
+
+fn notice_capacity(page: SettingsPage, height: f32) -> usize {
+    let content_bottom = match page {
+        SettingsPage::Capture => {
+            if cfg!(any(windows, target_os = "macos")) {
+                373.
+            } else {
+                325.
+            }
+        }
+        SettingsPage::Shortcuts => {
+            SHORTCUT_TOP + SHORTCUT_SPACING * (SHORTCUT_COUNT - 1) as f32 + 70.
+        }
+    };
+    let rows = ((height - content_bottom - 11.) / 15.).max(0.) as usize;
+    // One-line notices use the same top position as two-line notices.
+    if rows >= 2 { rows } else { 0 }
 }
 
 #[cfg(test)]
@@ -535,7 +528,7 @@ mod tests {
         let mut state = Interaction::default();
         settings_key(&targets, &mut state, page, NamedKey::Tab, false, false);
         assert_eq!(state.focus, Some(Action::Tab(page)));
-        let (_, selection) = settings_key(
+        let selection = settings_key(
             &targets,
             &mut state,
             page,
@@ -543,26 +536,29 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(selection, Some(Action::Tab(SettingsPage::Shortcuts)));
+        assert_eq!(
+            selection,
+            KeyOutcome::Action(Action::Tab(SettingsPage::Shortcuts))
+        );
 
         let page = SettingsPage::Shortcuts;
         let targets: Vec<_> = buttons(page, 1., 400., &keys, None, true, (0, 0))
             .into_iter()
             .map(|button| button.target)
             .collect();
-        state.keyboard_focus(selection);
+        state.keyboard_focus(Some(Action::Tab(page)));
         settings_key(&targets, &mut state, page, NamedKey::Tab, false, false);
         assert_eq!(state.focus, Some(Action::Key(0)));
         assert_eq!(
             settings_key(&targets, &mut state, page, NamedKey::Enter, false, false),
-            (true, Some(Action::Key(0)))
+            KeyOutcome::Action(Action::Key(0))
         );
         assert_eq!(
             settings_key(&targets, &mut state, page, NamedKey::Enter, false, true),
-            (true, None)
+            KeyOutcome::Consumed
         );
         settings_key(&targets, &mut state, page, NamedKey::Tab, true, false);
-        assert_eq!(state.focus, selection);
+        assert_eq!(state.focus, Some(Action::Tab(page)));
     }
 
     #[cfg(windows)]
@@ -587,7 +583,7 @@ mod tests {
         }
         assert_eq!(
             settings_key(&targets, &mut state, page, NamedKey::Enter, false, false),
-            (true, Some(Action::Key(gif)))
+            KeyOutcome::Action(Action::Key(gif))
         );
     }
 
@@ -619,7 +615,7 @@ mod tests {
         }
         assert_eq!(
             settings_key(&targets, &mut focus, page, NamedKey::Enter, false, false),
-            (true, Some(Action::Key(picker)))
+            KeyOutcome::Action(Action::Key(picker))
         );
     }
 
@@ -628,10 +624,58 @@ mod tests {
         let path = format!("C:/{}", "Изображения/Снимки/".repeat(24));
         let mut fonts = Fonts::default();
         let width = 560. - 2. * MARGIN - 20.;
-        let lines = wrap(&path, width, |line| fonts.width(line, 14.));
+        let lines = fonts.wrap(&path, width, 14.);
         assert!(lines.len() > PATH_LINES);
         assert!(lines.iter().all(|line| fonts.width(line, 14.) <= width));
         assert_eq!(lines.concat(), path);
+    }
+
+    #[test]
+    fn both_settings_text_areas_recover_after_a_narrow_surface() {
+        let path = "Снимки/Проверка";
+        let notice = "Ошибка\n\nПовторите";
+        let mut fonts = Fonts::default();
+        for scale in [1., 1.5, 2.] {
+            assert!(
+                fonts
+                    .wrap(path, (1. - 2. * MARGIN - 20.) * scale, 14. * scale)
+                    .is_empty()
+            );
+            assert!(
+                fonts
+                    .wrap(notice, (1. - 148.) * scale, 13. * scale)
+                    .is_empty()
+            );
+            assert_eq!(
+                fonts.wrap(path, (560. - 2. * MARGIN - 20.) * scale, 14. * scale),
+                [path]
+            );
+            assert_eq!(
+                fonts.wrap(notice, (560. - 148.) * scale, 13. * scale),
+                ["Ошибка", "", "Повторите"]
+            );
+        }
+        assert!(notice_capacity(SettingsPage::Capture, 500.) >= 3);
+        assert_eq!(notice_capacity(SettingsPage::Capture, 1.), 0);
+    }
+
+    #[test]
+    fn notice_capacity_respects_the_shared_footer_top_position() {
+        let capture_bottom = if cfg!(any(windows, target_os = "macos")) {
+            373.
+        } else {
+            325.
+        };
+        let shortcuts_bottom = SHORTCUT_TOP + SHORTCUT_SPACING * (SHORTCUT_COUNT - 1) as f32 + 70.;
+        for (page, bottom) in [
+            (SettingsPage::Capture, capture_bottom),
+            (SettingsPage::Shortcuts, shortcuts_bottom),
+        ] {
+            assert_eq!(notice_capacity(page, bottom + 27.), 0);
+            assert_eq!(notice_capacity(page, bottom + 40.), 0);
+            assert_eq!(notice_capacity(page, bottom + 41.), 2);
+            assert_eq!(notice_capacity(page, bottom + 56.), 3);
+        }
     }
 
     #[test]

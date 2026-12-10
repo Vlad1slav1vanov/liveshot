@@ -15,7 +15,7 @@ struct Key {
 pub(super) enum BackgroundUpdate {
     Unchanged,
     Rebuilt,
-    Appended(Rect),
+    Updated(Rect),
 }
 
 #[derive(Default)]
@@ -46,18 +46,54 @@ impl Background {
         if let Some(previous) = &self.key
             && previous.size == size
             && previous.scale == scale
-            && let Some(image) = &mut self.image
             && let Some(viewport) = Rect::from_xywh(0., 0., size.0 as f32, size.1 as f32)
-            && let Some(bounds) = editor.draw_appended_mark(
+        {
+            if self.image.is_none() {
+                self.image = Some(self.source(editor).clone());
+            }
+            let image = self
+                .image
+                .as_mut()
+                .context("Background image is unavailable")?;
+            if let Some(bounds) = editor.draw_appended_mark(
                 previous.revision,
                 image,
                 fonts,
                 view.transform(),
                 viewport,
-            )
-        {
-            self.key = Some(key);
-            return Ok(BackgroundUpdate::Appended(bounds));
+            ) {
+                self.key = Some(key);
+                return Ok(BackgroundUpdate::Updated(bounds));
+            }
+            if let Some(bounds) = editor
+                .removed_mark_bounds(previous.revision, fonts, view.transform(), viewport)
+                .and_then(|bounds| bounds.intersect(&viewport))
+                .and_then(|bounds| bounds.round_out())
+            {
+                let base = self.source.as_ref().unwrap_or(&editor.frame.pixels);
+                let mut restored = Pixmap::new(size.0, size.1).context("Window is too large")?;
+                let stride = size.0 as usize;
+                for y in bounds.top() as usize..bounds.bottom() as usize {
+                    let start = y * stride + bounds.left() as usize;
+                    let end = start + bounds.width() as usize;
+                    restored.data_mut()[4 * start..4 * end]
+                        .copy_from_slice(&base.data()[4 * start..4 * end]);
+                }
+                // Translating the paths into a small pixmap changes antialiased edge pixels.
+                editor.draw_committed_region(
+                    &mut restored.as_mut(),
+                    fonts,
+                    view.transform(),
+                    bounds,
+                );
+                for y in bounds.top() as usize..bounds.bottom() as usize {
+                    let start = 4 * (y * stride + bounds.left() as usize);
+                    let end = start + 4 * bounds.width() as usize;
+                    image.data_mut()[start..end].copy_from_slice(&restored.data()[start..end]);
+                }
+                self.key = Some(key);
+                return Ok(BackgroundUpdate::Updated(bounds.to_rect()));
+            }
         }
 
         let source = &editor.frame.pixels;

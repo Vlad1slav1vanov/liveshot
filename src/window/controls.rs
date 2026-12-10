@@ -252,13 +252,27 @@ pub(super) fn step<T: Copy + PartialEq>(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyOutcome {
+    Ignored,
+    Consumed,
+    Redraw,
+    Action(Action),
+}
+
+impl KeyOutcome {
+    pub(super) fn activate(action: Option<Action>) -> Self {
+        action.map_or(Self::Consumed, Self::Action)
+    }
+}
+
 pub(super) fn editor_key(
     targets: &[Target],
     state: &mut Interaction,
     key: NamedKey,
     backwards: bool,
     repeat: bool,
-) -> (bool, Option<Action>) {
+) -> KeyOutcome {
     let current = targets
         .iter()
         .find(|target| target.enabled && state.focus == Some(target.action));
@@ -279,7 +293,7 @@ pub(super) fn editor_key(
                 .flatten()
                 .and_then(|group| step(buttons(group), None, backwards));
             state.keyboard_focus(next);
-            (true, None)
+            KeyOutcome::Redraw
         }
         NamedKey::ArrowUp | NamedKey::ArrowDown if group == Some(Group::Tools) => {
             state.keyboard_focus(step(
@@ -287,7 +301,7 @@ pub(super) fn editor_key(
                 state.focus,
                 key == NamedKey::ArrowUp,
             ));
-            (true, None)
+            KeyOutcome::Redraw
         }
         NamedKey::ArrowLeft | NamedKey::ArrowRight if group == Some(Group::Output) => {
             state.keyboard_focus(step(
@@ -295,19 +309,50 @@ pub(super) fn editor_key(
                 state.focus,
                 key == NamedKey::ArrowLeft,
             ));
-            (true, None)
+            KeyOutcome::Redraw
         }
-        NamedKey::Enter | NamedKey::Space if current.is_some() => (
-            true,
-            current.filter(|_| !repeat).map(|target| target.action),
-        ),
-        _ => (false, None),
+        NamedKey::Enter | NamedKey::Space if current.is_some() => {
+            KeyOutcome::activate(current.filter(|_| !repeat).map(|target| target.action))
+        }
+        _ => KeyOutcome::Ignored,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_outcomes_distinguish_navigation_activation_and_repeats() {
+        let bounds = Rect::from_xywh(0., 0., 32., 32.).unwrap();
+        let targets = [
+            Target::button(bounds, Action::Save, Group::Output, true),
+            Target::button(bounds, Action::Close, Group::Output, true),
+        ];
+        let mut state = Interaction::default();
+        assert_eq!(
+            editor_key(&targets, &mut state, NamedKey::F2, false, false),
+            KeyOutcome::Ignored
+        );
+        assert_eq!(state.focus, None);
+        assert_eq!(
+            editor_key(&targets, &mut state, NamedKey::Tab, false, false),
+            KeyOutcome::Redraw
+        );
+        assert_eq!(state.focus, Some(Action::Save));
+        for key in [NamedKey::Enter, NamedKey::Space] {
+            assert_eq!(
+                editor_key(&targets, &mut state, key, false, false),
+                KeyOutcome::Action(Action::Save)
+            );
+            assert_eq!(
+                editor_key(&targets, &mut state, key, false, true),
+                KeyOutcome::Consumed
+            );
+        }
+        editor_key(&targets, &mut state, NamedKey::Tab, true, false);
+        assert_eq!(state.focus, None);
+    }
 
     #[test]
     fn only_a_release_over_the_original_button_dispatches() {

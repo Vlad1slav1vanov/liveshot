@@ -56,7 +56,7 @@ impl App {
             return;
         };
 
-        if let Some(recording) = &self.recording {
+        if let Some(recording) = &self.shortcut_edit {
             if command == SHORTCUTS[recording.index].command() {
                 self.cancel_binding();
             } else {
@@ -70,7 +70,7 @@ impl App {
 
     pub(super) fn start_binding(&mut self, index: usize) {
         if let Some(keys) = &self.keys {
-            self.recording = Some(ShortcutEdit { index, typed: None });
+            self.shortcut_edit = Some(ShortcutEdit { index, typed: None });
             if keys.is_bound(index) {
                 self.binding_errors[index] = None;
             }
@@ -86,7 +86,7 @@ impl App {
     }
 
     pub(super) fn cancel_binding(&mut self) {
-        if let Some(recording) = self.recording.take()
+        if let Some(recording) = self.shortcut_edit.take()
             && self
                 .keys
                 .as_ref()
@@ -98,7 +98,7 @@ impl App {
     }
 
     fn fail_binding(&mut self, index: usize, message: String) {
-        self.recording = None;
+        self.shortcut_edit = None;
         self.binding_errors[index] = Some(message);
         self.redraw();
     }
@@ -128,7 +128,7 @@ impl App {
     }
 
     pub(super) fn record_binding(&mut self, event: KeyEvent) -> Result<()> {
-        let Some(recording) = &mut self.recording else {
+        let Some(recording) = &mut self.shortcut_edit else {
             return Ok(());
         };
         let index = recording.index;

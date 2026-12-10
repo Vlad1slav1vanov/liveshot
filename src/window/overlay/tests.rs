@@ -1,4 +1,5 @@
 use super::*;
+use tiny_skia::{PixmapPaint, Transform};
 
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -61,6 +62,47 @@ fn assert_same_pixels(canvas: &Pixmap, full: &Pixmap) {
             index % w,
             index / w
         );
+    }
+}
+
+#[test]
+fn icon_blending_matches_full_paint_when_clipped_at_each_edge() {
+    let mut icon = Pixmap::new(20, 20).unwrap();
+    for (index, rgba) in icon
+        .data_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let alpha = (index % 256) as u8;
+        rgba.copy_from_slice(&[alpha, alpha / 2, alpha / 3, alpha]);
+    }
+    let mut base = Pixmap::new(32, 32).unwrap();
+    base.fill(Color::from_rgba8(32, 38, 48, 255));
+    let mut expected = base.clone();
+    expected.draw_pixmap(
+        8,
+        8,
+        icon.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
+    for bounds in [
+        IntRect::from_xywh(0, 0, 32, 32).unwrap(),
+        IntRect::from_xywh(0, 20, 32, 12).unwrap(),
+        IntRect::from_xywh(20, 0, 12, 32).unwrap(),
+        IntRect::from_xywh(0, 0, 20, 32).unwrap(),
+        IntRect::from_xywh(0, 0, 32, 20).unwrap(),
+    ] {
+        let mut actual = base.clone_rect(bounds).unwrap();
+        Patch {
+            pixels: actual.as_mut(),
+            bounds,
+        }
+        .icon(&icon, (8, 8));
+        assert_same_pixels(&actual, &expected.clone_rect(bounds).unwrap());
     }
 }
 
@@ -304,12 +346,12 @@ fn focus_hover_tooltip_and_surface_restoration_match_full_paint() {
     assert!(!render(&mut preview, &mut targets, &mut controls, None, 1).full);
     assert_eq!(
         editor_key(&targets, &mut controls, NamedKey::ArrowDown, false, false),
-        (true, None)
+        crate::window::KeyOutcome::Redraw
     );
     assert_eq!(controls.focus, Some(text));
     assert_eq!(
         editor_key(&targets, &mut controls, NamedKey::Space, false, true),
-        (true, None)
+        crate::window::KeyOutcome::Consumed
     );
     assert!(!render(&mut preview, &mut targets, &mut controls, None, 2).full);
     let layout = preview.layout.as_ref().unwrap();
@@ -537,6 +579,41 @@ fn toolbar_and_tooltip_inside_selection_do_not_change_exported_pixels() {
     assert_same_pixels(&actual, &expected);
 }
 
+#[test]
+fn a_click_in_a_scrolled_caption_inserts_into_the_visible_text() {
+    let mut editor = editor();
+    editor.press(Point::new(8., 8.), 6.);
+    editor.release(Point::new(852., 472.));
+    editor.apply(EditAction::Tool(Tool::Text));
+    editor.press(Point::new(100., 130.), 0.);
+    editor.release(Point::new(100., 130.));
+    let value = "Проверка кириллицы ".repeat(12);
+    editor.insert_text(&value);
+    let window = IntRect::from_xywh(0, 0, 710, 391).unwrap();
+    let view = View::fit(&editor.frame.pixels, 710, 391);
+    let layout = Layout::new(&editor, view, window, 1.25);
+    let field = layout.text.as_ref().unwrap();
+    let mut fonts = Fonts::default();
+    let index = field.index_at(field.bounds.right() - 25., &mut fonts);
+    assert!(index > value.len() / 2 && index < value.len());
+    editor.place_text_caret(index);
+    editor.insert_text("!");
+    let expected = format!("{}!{}", &value[..index], &value[index..]);
+    assert_eq!(editor.text_field().unwrap().1, expected);
+
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(710, 391).unwrap();
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25);
+    editor.finish();
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25);
+    let mut full = editor.frame.pixels.clone();
+    editor.draw_committed(&mut full, &mut fonts, tiny_skia::Transform::identity());
+    assert_eq!(
+        editor.export(&mut fonts).unwrap(),
+        full.clone_rect(editor.rect.unwrap()).unwrap()
+    );
+}
+
 fn center(rect: Rect) -> Point {
     Point::new(
         (rect.left() + rect.right()) / 2.,
@@ -693,6 +770,60 @@ fn the_caption_field_is_removed_on_commit_and_cancel() {
     compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
     assert!(preview.layout.as_ref().unwrap().text.is_none());
     assert_eq!(editor.export(&mut fonts).unwrap(), exported);
+}
+
+#[test]
+fn committing_and_undoing_text_over_marks_updates_only_its_pixels() {
+    for (width, height, scale, at) in [
+        (860, 480, 1., Point::new(280., 170.)),
+        (710, 391, 1.25, Point::new(280., 170.)),
+        (860, 480, 1., Point::new(810., 450.)),
+    ] {
+        let mut editor = editor();
+        editor.press(Point::new(8., 8.), 6.);
+        editor.release(Point::new(852., 472.));
+        editor.apply(EditAction::Tool(Tool::Arrow));
+        editor.press(Point::new(200., 150.), 0.);
+        editor.release(Point::new(580., 260.));
+        let mut preview = Preview::default();
+        let mut canvas = Pixmap::new(width, height).unwrap();
+        let mut fonts = Fonts::default();
+        compare(&mut preview, &mut canvas, &mut fonts, &editor, scale);
+
+        editor.apply(EditAction::Tool(Tool::Text));
+        editor.press(at, 0.);
+        editor.release(at);
+        editor.insert_text("Йо\u{301} 42");
+        compare(&mut preview, &mut canvas, &mut fonts, &editor, scale);
+        editor.finish();
+        let committed = compare(&mut preview, &mut canvas, &mut fonts, &editor, scale);
+        assert!(!committed.full);
+        assert!(
+            committed
+                .regions
+                .iter()
+                .all(|rect| rect.width() * rect.height() < width * height)
+        );
+
+        let mut full = editor.frame.pixels.clone();
+        editor.draw_committed(&mut full, &mut fonts, tiny_skia::Transform::identity());
+        assert_eq!(
+            editor.export(&mut fonts).unwrap(),
+            full.clone_rect(editor.rect.unwrap()).unwrap()
+        );
+
+        editor.undo();
+        let undone = compare(&mut preview, &mut canvas, &mut fonts, &editor, scale);
+        assert!(!undone.full);
+        assert!(
+            undone
+                .regions
+                .iter()
+                .all(|rect| rect.width() * rect.height() < width * height)
+        );
+        let restored = compare(&mut preview, &mut canvas, &mut fonts, &editor, scale + 0.25);
+        assert!(restored.full);
+    }
 }
 
 #[test]

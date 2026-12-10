@@ -70,7 +70,7 @@ struct App {
     #[cfg(target_os = "linux")]
     portal: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     labels: [String; SHORTCUT_COUNT],
-    recording: Option<ShortcutEdit>,
+    shortcut_edit: Option<ShortcutEdit>,
     binding_errors: [Option<String>; SHORTCUT_COUNT],
 
     settings: Settings,
@@ -86,9 +86,7 @@ struct App {
     #[cfg(windows)]
     next_picker_id: u64,
     #[cfg(any(windows, target_os = "macos"))]
-    gif: recording::Recording,
-    #[cfg(any(windows, target_os = "macos"))]
-    video: Option<crate::video::Session>,
+    active_recording: recording::Recording,
     #[cfg(any(windows, target_os = "macos"))]
     next_recording_id: u64,
 
@@ -114,7 +112,7 @@ impl App {
             #[cfg(target_os = "linux")]
             portal: None,
             labels: std::array::from_fn(|_| "Не назначено".into()),
-            recording: None,
+            shortcut_edit: None,
             binding_errors: Default::default(),
             settings,
             config,
@@ -128,9 +126,7 @@ impl App {
             #[cfg(windows)]
             next_picker_id: 0,
             #[cfg(any(windows, target_os = "macos"))]
-            gif: recording::Recording::Idle,
-            #[cfg(any(windows, target_os = "macos"))]
-            video: None,
+            active_recording: recording::Recording::Idle,
             #[cfg(any(windows, target_os = "macos"))]
             next_recording_id: 0,
             pointer: Point::default(),
@@ -183,7 +179,7 @@ impl App {
         self.ui = None;
         self.editor = None;
         self.pressed = false;
-        self.recording = None;
+        self.shortcut_edit = None;
         self.notice.clear();
         self.modifiers = ModifiersState::empty();
     }
@@ -218,7 +214,7 @@ impl App {
             ui.present_settings(
                 &path,
                 &self.labels,
-                self.recording.as_ref().map(ShortcutEdit::label),
+                self.shortcut_edit.as_ref().map(ShortcutEdit::label),
                 can_bind,
                 &self.binding_errors,
                 notice,

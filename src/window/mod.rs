@@ -21,8 +21,8 @@ use crate::{
 #[cfg(windows)]
 use anyhow::Context;
 use anyhow::Result;
-pub(crate) use controls::Press;
 use controls::{Interaction, Target, hit, target_at};
+pub(crate) use controls::{KeyOutcome, Press};
 pub(crate) use settings::SettingsPage;
 use softbuffer::Surface;
 use std::{rc::Rc, time::Instant};
@@ -272,7 +272,7 @@ impl WindowUi {
         key: NamedKey,
         backwards: bool,
         repeat: bool,
-    ) -> (bool, Option<Action>) {
+    ) -> KeyOutcome {
         controls::editor_key(&self.hits, &mut self.interaction, key, backwards, repeat)
     }
 

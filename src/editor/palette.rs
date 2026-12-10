@@ -69,26 +69,33 @@ impl Palette {
         key: &Key,
         modifiers: ModifiersState,
         text: Option<&str>,
-    ) -> Option<[u8; 3]> {
-        let edit = self.edit.as_mut()?;
+    ) -> (Option<[u8; 3]>, bool) {
+        let Some(edit) = self.edit.as_mut() else {
+            return (None, false);
+        };
+        let previous = (*edit, self.hex.len(), self.invalid);
+        let mut inserted = false;
         if *key == Key::Named(NamedKey::Enter) {
             if let Some(rgb) = parse_hex(&self.hex) {
                 *self = Self::new(rgb);
-                return Some(rgb);
+                return (Some(rgb), true);
             }
             self.invalid = true;
         } else if !edit.key(&mut self.hex, key, modifiers)
             && let Some(text) = text
         {
-            edit.insert(&mut self.hex, text);
+            inserted = edit.insert(&mut self.hex, text);
         }
-        None
+        (
+            None,
+            inserted || previous != (*edit, self.hex.len(), self.invalid),
+        )
     }
 
-    pub(super) fn insert(&mut self, text: &str) {
-        if let Some(edit) = &mut self.edit {
-            edit.insert(&mut self.hex, text);
-        }
+    pub(super) fn insert(&mut self, text: &str) -> bool {
+        self.edit
+            .as_mut()
+            .is_some_and(|edit| edit.insert(&mut self.hex, text))
     }
 }
 

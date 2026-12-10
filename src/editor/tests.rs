@@ -1,4 +1,5 @@
 use super::*;
+use winit::keyboard::NamedKey;
 
 fn editor() -> Editor {
     let mut pixels = Pixmap::new(700, 500).unwrap();
@@ -8,6 +9,45 @@ fn editor() -> Editor {
         display: None,
         selected: false,
     })
+}
+
+#[test]
+fn text_input_revision_changes_only_when_the_field_changes() {
+    let mut e = editor();
+    e.rect = IntRect::from_xywh(0, 0, 700, 500);
+    e.apply(EditAction::Tool(Tool::Text));
+    e.press(Point::new(80., 80.), 4.);
+    e.release(Point::new(80., 80.));
+    e.insert_text("Я");
+    let revision = e.input_revision();
+    assert!(!e.text_key(&Key::Named(NamedKey::F2), ModifiersState::empty()));
+    assert!(e.text_key(&Key::Named(NamedKey::End), ModifiersState::empty()));
+    e.insert_text("\n\t");
+    assert_eq!(e.input_revision(), revision);
+    assert!(e.text_key(&Key::Named(NamedKey::ArrowLeft), ModifiersState::empty()));
+    assert_ne!(e.input_revision(), revision);
+    let revision = e.input_revision();
+    e.insert_text("Ю");
+    assert_ne!(e.input_revision(), revision);
+    assert_eq!(e.text_field().unwrap().1, "ЮЯ");
+}
+
+#[test]
+fn hex_input_revision_tracks_content_caret_and_validation_changes() {
+    let mut e = editor();
+    e.rect = IntRect::from_xywh(0, 0, 700, 500);
+    e.apply(EditAction::Color);
+    e.focus_hex(0);
+    let revision = e.input_revision();
+    assert!(e.hex_key(&Key::Named(NamedKey::F2), ModifiersState::empty(), None));
+    assert_eq!(e.input_revision(), revision);
+    e.insert_hex("#G");
+    let revision = e.input_revision();
+    e.hex_key(&Key::Named(NamedKey::Enter), ModifiersState::empty(), None);
+    assert_ne!(e.input_revision(), revision);
+    let revision = e.input_revision();
+    e.hex_key(&Key::Named(NamedKey::Enter), ModifiersState::empty(), None);
+    assert_eq!(e.input_revision(), revision);
 }
 
 #[test]

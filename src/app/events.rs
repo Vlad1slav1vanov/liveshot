@@ -165,8 +165,8 @@ impl ApplicationHandler<Event> for App {
         #[cfg(target_os = "macos")]
         if let Some(tray) = &self.tray {
             tray.set_recording_state(
-                self.gif.stage(),
-                self.video.as_ref().map(|session| session.stage),
+                self.active_recording.gif_stage(),
+                self.active_recording.video_stage(),
                 self.busy || self.editor.is_some(),
             );
         }

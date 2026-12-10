@@ -26,21 +26,28 @@ impl Session {
     where
         R: FnMut(&mut Vec<u8>) -> Result<bool>,
     {
+        Self::spawn_worker(id, move |requests| {
+            let result = (|| {
+                let read_frame = open()?;
+                let directory = Settings::destination(directory)?;
+                storage::save_gif(&directory, |output| {
+                    write_frames(output, size, &requests, read_frame, || {
+                        let _ = proxy.send_event(Event::GifStarted(id));
+                    })
+                })
+            })();
+            let _ = proxy.send_event(Event::GifFinished(id, result));
+        })
+    }
+
+    pub(crate) fn spawn_worker(
+        id: u64,
+        run: impl FnOnce(mpsc::Receiver<Instant>) + Send + 'static,
+    ) -> Result<Self> {
         let (stop, requests) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("liveshot-gif".into())
-            .spawn(move || {
-                let result = (|| {
-                    let read_frame = open()?;
-                    let directory = Settings::destination(directory)?;
-                    storage::save_gif(&directory, |output| {
-                        write_frames(output, size, &requests, read_frame, || {
-                            let _ = proxy.send_event(Event::GifStarted(id));
-                        })
-                    })
-                })();
-                let _ = proxy.send_event(Event::GifFinished(id, result));
-            })
+            .spawn(move || run(requests))
             .context("Не удалось запустить запись GIF")?;
         Ok(Self {
             id,

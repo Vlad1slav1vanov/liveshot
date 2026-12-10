@@ -1,4 +1,4 @@
-use super::App;
+use super::{App, recording::Recording};
 use crate::{
     model::Command,
     video::{Cancelled, Saved, Session, Target},
@@ -26,11 +26,10 @@ impl App {
             }
             return true;
         }
-        let Some(session) = &mut self.video else {
+        let Recording::Mp4 { session } = &mut self.active_recording else {
             return cmd == Command::StopVideo;
         };
-        if cmd == Command::Quit || cmd == Command::StopVideo || cmd == Command::Video && !from_menu
-        {
+        if stops_video(cmd, from_menu) {
             session.stop(cmd == Command::Quit);
             #[cfg(windows)]
             if let Some(tray) = &self.tray {
@@ -43,10 +42,7 @@ impl App {
     }
 
     pub(super) fn video_menu(&mut self, el: &ActiveEventLoop, target: Result<Target>) {
-        if !matches!(self.gif, super::recording::Recording::Idle) {
-            return;
-        }
-        if self.video.is_some() || self.busy || self.editor.is_some() {
+        if !self.active_recording.is_idle() || self.busy || self.editor.is_some() {
             return;
         }
         if let Err(error) = target.and_then(|target| self.start_video(target)) {
@@ -55,7 +51,7 @@ impl App {
     }
 
     pub(super) fn start_video(&mut self, target: Target) -> Result<()> {
-        if self.video.is_some() || !matches!(self.gif, super::recording::Recording::Idle) {
+        if !self.active_recording.is_idle() {
             return Ok(());
         }
         if let Some(ui) = &self.ui {
@@ -78,7 +74,7 @@ impl App {
                 if let Some(tray) = &self.tray {
                     tray.set_video_stage(Some(&session.stage));
                 }
-                self.video = Some(session);
+                self.active_recording = Recording::Mp4 { session };
                 self.busy = true;
                 Ok(())
             }
@@ -107,12 +103,11 @@ impl App {
     }
 
     pub(super) fn video_started(&mut self, id: u64) {
-        if let Some(session) = &mut self.video
-            && session.id == id
-        {
-            session.stage.started();
+        if self.busy && self.active_recording.video_started(id) {
             #[cfg(windows)]
-            if let Some(tray) = &self.tray {
+            if let Some(tray) = &self.tray
+                && let Recording::Mp4 { session } = &self.active_recording
+            {
                 tray.set_video_stage(Some(&session.stage));
             }
             self.close();
@@ -131,7 +126,7 @@ impl App {
     }
 
     pub(super) fn video_finished(&mut self, el: &ActiveEventLoop, id: u64, result: Result<Saved>) {
-        let Some(session) = Session::take_finished(&mut self.video, id) else {
+        let Some(session) = self.active_recording.take_video(id) else {
             return;
         };
         let quit = session.stage.exit_requested();
@@ -191,6 +186,37 @@ impl App {
         }
         if quit {
             el.exit();
+        }
+    }
+}
+
+fn stops_video(command: Command, from_menu: bool) -> bool {
+    command == Command::Quit
+        || command == Command::StopVideo
+        || command == Command::Video && !from_menu
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_stops_on_its_hotkey_stop_button_and_quit() {
+        assert!(stops_video(Command::Video, false));
+        assert!(!stops_video(Command::Video, true));
+        for from_menu in [false, true] {
+            assert!(stops_video(Command::StopVideo, from_menu));
+            assert!(stops_video(Command::Quit, from_menu));
+            for command in [
+                Command::Area,
+                Command::Full,
+                Command::Settings,
+                #[cfg(windows)]
+                Command::Gif,
+                Command::StopGif,
+            ] {
+                assert!(!stops_video(command, from_menu));
+            }
         }
     }
 }

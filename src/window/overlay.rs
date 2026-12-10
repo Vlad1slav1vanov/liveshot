@@ -21,7 +21,7 @@ use anyhow::{Context, Result};
 use field::Field;
 use palette::PaletteLayout;
 use std::time::Instant;
-use tiny_skia::{Color, IntRect, Pixmap, PixmapMut, PixmapPaint, Rect, Transform};
+use tiny_skia::{Color, IntRect, Pixmap, PixmapMut, Rect};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 
 #[cfg(test)]
@@ -199,7 +199,7 @@ impl Preview {
             && self.notice == notice
         {
             layout.add_damage(previous, &mut damage);
-            if let BackgroundUpdate::Appended(bounds) = update {
+            if let BackgroundUpdate::Updated(bounds) = update {
                 damage.add(pixel_bounds(bounds, window));
             }
             damage.prefer_full(window);
@@ -630,13 +630,12 @@ fn paint_toolbar_button(
         (bounds.top() + bounds.bottom()) / 2.,
     );
     if let Some(icon) = icon {
-        patch.pixels.draw_pixmap(
-            (center.x - icon.width() as f32 / 2.).round() as i32 - patch.bounds.left(),
-            (center.y - icon.height() as f32 / 2.).round() as i32 - patch.bounds.top(),
-            icon.as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
-            None,
+        patch.icon(
+            icon,
+            (
+                (center.x - icon.width() as f32 / 2.).round() as i32,
+                (center.y - icon.height() as f32 / 2.).round() as i32,
+            ),
         );
     } else {
         match button.target.action {
@@ -866,6 +865,33 @@ fn fill_bounds(rect: Rect, clip: IntRect) -> Option<IntRect> {
 }
 
 impl Patch<'_> {
+    fn icon(&mut self, icon: &Pixmap, at: (i32, i32)) {
+        let Some(region) = IntRect::from_xywh(at.0, at.1, icon.width(), icon.height())
+            .and_then(|bounds| bounds.intersect(&self.bounds))
+        else {
+            return;
+        };
+        let stride = self.pixels.width() as usize;
+        for y in region.top()..region.bottom() {
+            for x in region.left()..region.right() {
+                let source =
+                    4 * ((y - at.1) as usize * icon.width() as usize + (x - at.0) as usize);
+                let target = 4
+                    * ((y - self.bounds.top()) as usize * stride
+                        + (x - self.bounds.left()) as usize);
+                let source = &icon.data()[source..source + 4];
+                let remaining = 255 - u16::from(source[3]);
+                for (target, source) in self.pixels.data_mut()[target..target + 4]
+                    .iter_mut()
+                    .zip(source)
+                {
+                    *target =
+                        (u16::from(*source) + (u16::from(*target) * remaining + 127) / 255) as u8;
+                }
+            }
+        }
+    }
+
     fn intersects(&self, rect: Rect) -> bool {
         rect.intersect(&self.bounds.to_rect()).is_some()
     }

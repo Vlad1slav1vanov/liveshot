@@ -38,6 +38,26 @@ pub(super) struct Mark {
 }
 
 impl Mark {
+    pub(super) fn rendered_bounds(
+        &self,
+        xf: Transform,
+        viewport: Rect,
+        fonts: &mut Fonts,
+    ) -> Option<Rect> {
+        if let Shape::Text(point, text) = &self.shape {
+            let mut at = tiny_skia::Point::from_xy(point.x, point.y);
+            xf.map_point(&mut at);
+            return fonts
+                .text_bounds(
+                    Point::new(at.x, at.y),
+                    text,
+                    (16. + self.width * 2.) * xf.sx,
+                )
+                .or_else(|| (!text.is_empty()).then_some(viewport));
+        }
+        self.bounds(xf, viewport)
+    }
+
     pub(super) fn bounds(&self, xf: Transform, viewport: Rect) -> Option<Rect> {
         let (first, last) = match &self.shape {
             Shape::Arrow(a, b) | Shape::Box(a, b) => (*a, *b),

@@ -62,6 +62,7 @@ pub struct Editor {
     marks: Vec<Mark>,
     committed_revision: u64,
     appended_to_revision: Option<u64>,
+    removed_from_revision: Option<(u64, Mark)>,
     draft: Option<Mark>,
     draft_revision: u64,
     text_edit: LineEdit,
@@ -89,6 +90,7 @@ impl Editor {
             marks: vec![],
             committed_revision: next_preview_revision(),
             appended_to_revision: None,
+            removed_from_revision: None,
             draft: None,
             draft_revision: 0,
             text_edit: LineEdit::default(),
@@ -273,7 +275,16 @@ impl Editor {
         else {
             return false;
         };
-        self.text_edit.key(text, key, modifiers)
+        let previous = (self.text_edit, text.len());
+        let handled = self.text_edit.key(text, key, modifiers);
+        if previous != (self.text_edit, text.len()) {
+            self.draft_revision = self.draft_revision.wrapping_add(1);
+        }
+        handled
+    }
+
+    pub(crate) fn input_revision(&self) -> u64 {
+        self.draft_revision
     }
 
     pub(crate) fn insert_text(&mut self, input: &str) {
@@ -281,8 +292,8 @@ impl Editor {
             shape: Shape::Text(_, text),
             ..
         }) = &mut self.draft
+            && self.text_edit.insert(text, input)
         {
-            self.text_edit.insert(text, input);
             self.draft_revision = self.draft_revision.wrapping_add(1);
         }
     }
@@ -301,6 +312,7 @@ impl Editor {
             && !matches!(&mark.shape, Shape::Text(_,s) if s.is_empty())
         {
             self.marks.push(mark);
+            self.removed_from_revision = None;
             self.appended_to_revision = Some(self.committed_revision);
             self.committed_revision = next_preview_revision();
         }
@@ -311,7 +323,11 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
-        if self.draft.take().is_none() && self.marks.pop().is_some() {
+        if self.draft.take().is_none()
+            && let Some(mark) = self.marks.pop()
+        {
+            self.removed_from_revision =
+                matches!(mark.shape, Shape::Text(..)).then_some((self.committed_revision, mark));
             self.appended_to_revision = None;
             self.committed_revision = next_preview_revision();
         }
@@ -359,7 +375,11 @@ impl Editor {
         else {
             return false;
         };
-        if let Some(rgb) = palette.key(key, modifiers, text) {
+        let (rgb, changed) = palette.key(key, modifiers, text);
+        if changed {
+            self.draft_revision = self.draft_revision.wrapping_add(1);
+        }
+        if let Some(rgb) = rgb {
             self.color = rgb;
         }
         true
@@ -373,7 +393,9 @@ impl Editor {
         else {
             return false;
         };
-        palette.insert(text);
+        if palette.insert(text) {
+            self.draft_revision = self.draft_revision.wrapping_add(1);
+        }
         true
     }
 
@@ -414,9 +436,40 @@ impl Editor {
             return None;
         }
         let mark = self.marks.last()?;
-        let bounds = mark.bounds(transform, viewport)?;
+        let bounds = mark.rendered_bounds(transform, viewport, fonts)?;
         mark.draw(&mut canvas.as_mut(), fonts, transform, (0, 0));
         Some(bounds)
+    }
+
+    pub(crate) fn removed_mark_bounds(
+        &self,
+        revision: u64,
+        fonts: &mut Fonts,
+        transform: Transform,
+        viewport: Rect,
+    ) -> Option<Rect> {
+        let (previous, mark) = self.removed_from_revision.as_ref()?;
+        if *previous != revision || !matches!(mark.shape, Shape::Text(..)) {
+            return None;
+        }
+        mark.rendered_bounds(transform, viewport, fonts)
+    }
+
+    pub(crate) fn draw_committed_region(
+        &self,
+        canvas: &mut PixmapMut<'_>,
+        fonts: &mut Fonts,
+        transform: Transform,
+        bounds: IntRect,
+    ) {
+        for mark in &self.marks {
+            if mark
+                .rendered_bounds(transform, bounds.to_rect(), fonts)
+                .is_some_and(|area| area.intersect(&bounds.to_rect()).is_some())
+            {
+                mark.draw(canvas, fonts, transform, (0, 0));
+            }
+        }
     }
 
     pub fn draw_draft(

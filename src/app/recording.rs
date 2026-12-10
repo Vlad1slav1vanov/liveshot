@@ -10,29 +10,98 @@ use anyhow::{Context, Result};
 use std::path::PathBuf;
 use winit::event_loop::ActiveEventLoop;
 
+#[derive(Default)]
 pub(super) enum Recording {
+    #[default]
     Idle,
-    Active { session: Session, stage: Stage },
+    Gif {
+        session: Session,
+        stage: Stage,
+    },
+    Mp4 {
+        session: crate::video::Session,
+    },
 }
 
-#[cfg(target_os = "macos")]
 impl Recording {
-    pub(super) fn stage(&self) -> Option<Stage> {
+    pub(super) fn is_idle(&self) -> bool {
+        matches!(self, Self::Idle)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn gif_stage(&self) -> Option<Stage> {
         match self {
-            Self::Idle => None,
-            Self::Active { stage, .. } => Some(*stage),
+            Self::Gif { stage, .. } => Some(*stage),
+            _ => None,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn video_stage(&self) -> Option<Stage> {
+        match self {
+            Self::Mp4 { session } => Some(session.stage),
+            _ => None,
+        }
+    }
+
+    pub(super) fn gif_started(&mut self, id: u64) {
+        if let Self::Gif { session, stage } = self
+            && session.id == id
+        {
+            stage.started();
+        }
+    }
+
+    pub(super) fn video_started(&mut self, id: u64) -> bool {
+        if let Self::Mp4 { session } = self
+            && session.id == id
+        {
+            session.stage.started();
+            return true;
+        }
+        false
+    }
+
+    fn stop_gif(&mut self, quit: bool) -> bool {
+        let Self::Gif { session, stage } = self else {
+            return false;
+        };
+        if !stage.stop(quit) {
+            return false;
+        }
+        session.stop();
+        true
+    }
+
+    fn take_gif(&mut self, id: u64) -> Option<(Session, Stage)> {
+        if !matches!(self, Self::Gif { session, .. } if session.id == id) {
+            return None;
+        }
+        match std::mem::take(self) {
+            Self::Gif { session, stage } => Some((session, stage)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn take_video(&mut self, id: u64) -> Option<crate::video::Session> {
+        if !matches!(self, Self::Mp4 { session } if session.id == id) {
+            return None;
+        }
+        match std::mem::take(self) {
+            Self::Mp4 { session } => Some(session),
+            _ => None,
         }
     }
 }
 
 impl App {
     pub(super) fn handle_recording_command(&mut self, command: Command, from_menu: bool) -> bool {
-        let Recording::Active { session, stage } = &mut self.gif else {
+        if !matches!(self.active_recording, Recording::Gif { .. }) {
             return command == Command::StopGif;
-        };
+        }
 
-        if stops_gif(command, from_menu) && stage.stop(command == Command::Quit) {
-            session.stop();
+        if stops_gif(command, from_menu) && self.active_recording.stop_gif(command == Command::Quit)
+        {
             #[cfg(windows)]
             self.update_recording_indicator(RecordingIndicator::Saving);
         }
@@ -41,11 +110,7 @@ impl App {
 
     #[cfg(target_os = "macos")]
     pub(super) fn gif_menu(&mut self, el: &ActiveEventLoop, display: u32) {
-        if self.busy
-            || self.editor.is_some()
-            || self.video.is_some()
-            || matches!(self.gif, Recording::Active { .. })
-        {
+        if self.busy || self.editor.is_some() || !self.active_recording.is_idle() {
             return;
         }
         self.select_gif(el, true, move || {
@@ -90,7 +155,7 @@ impl App {
     }
 
     pub(super) fn start_gif(&mut self) -> Result<()> {
-        if self.busy || self.video.is_some() || matches!(self.gif, Recording::Active { .. }) {
+        if self.busy || !self.active_recording.is_idle() {
             return Ok(());
         }
         let Some(editor) = &self.editor else {
@@ -126,7 +191,7 @@ impl App {
             self.settings.directory.clone(),
             self.proxy.clone(),
         )?;
-        self.gif = Recording::Active {
+        self.active_recording = Recording::Gif {
             session,
             stage: Stage::default(),
         };
@@ -136,20 +201,11 @@ impl App {
     }
 
     pub(super) fn gif_started(&mut self, id: u64) {
-        if let Recording::Active { session, stage } = &mut self.gif
-            && session.id == id
-        {
-            stage.started();
-        }
+        self.active_recording.gif_started(id);
     }
 
     pub(super) fn gif_finished(&mut self, el: &ActiveEventLoop, id: u64, result: Result<PathBuf>) {
-        if !matches!(&self.gif, Recording::Active { session, .. } if session.id == id) {
-            return;
-        }
-        let Recording::Active { session, stage } =
-            std::mem::replace(&mut self.gif, Recording::Idle)
-        else {
+        let Some((session, stage)) = self.active_recording.take_gif(id) else {
             return;
         };
         session.join();
@@ -190,6 +246,89 @@ fn stops_gif(command: Command, from_menu: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn old_or_wrong_format_events_preserve_the_active_gif() {
+        let session = Session::spawn_worker(2, |_| {}).unwrap();
+        let mut active = Recording::Gif {
+            session,
+            stage: Stage::Starting,
+        };
+        assert!(!active.is_idle());
+        active.gif_started(1);
+        assert!(!active.video_started(2));
+        assert!(active.take_gif(1).is_none());
+        assert!(active.take_video(2).is_none());
+        let (session, stage) = active.take_gif(2).unwrap();
+        assert_eq!(stage, Stage::Starting);
+        assert!(active.is_idle());
+        assert!(active.take_gif(2).is_none());
+        session.join();
+    }
+
+    #[test]
+    fn old_or_wrong_format_events_preserve_the_active_video() {
+        let session = crate::video::Session::spawn(2, |_| {}).unwrap();
+        let mut active = Recording::Mp4 { session };
+        assert!(!active.is_idle());
+        active.gif_started(2);
+        assert!(!active.video_started(1));
+        assert!(active.take_video(1).is_none());
+        assert!(active.take_gif(2).is_none());
+        let session = active.take_video(2).unwrap();
+        assert_eq!(session.stage, Stage::Starting);
+        assert!(active.is_idle());
+        assert!(active.take_video(2).is_none());
+        session.join();
+    }
+
+    #[test]
+    fn gif_stop_then_quit_sends_once_and_late_start_preserves_exit() {
+        let (observed, results) = mpsc::channel();
+        let session = Session::spawn_worker(2, move |commands| {
+            commands.recv().unwrap();
+            observed.send(commands.recv().is_err()).unwrap();
+        })
+        .unwrap();
+        let mut active = Recording::Gif {
+            session,
+            stage: Stage::Starting,
+        };
+        assert!(active.stop_gif(false));
+        assert!(!active.stop_gif(false));
+        assert!(!active.stop_gif(true));
+        active.gif_started(2);
+        let (session, stage) = active.take_gif(2).unwrap();
+        assert!(stage.exit_requested());
+        session.join();
+        assert!(results.recv().unwrap());
+    }
+
+    #[test]
+    fn video_stop_then_quit_sends_once_and_late_start_preserves_exit() {
+        let (observed, results) = mpsc::channel();
+        let (finished_stopping, wait_for_stops) = mpsc::channel();
+        let session = crate::video::Session::spawn(2, move |commands| {
+            commands.recv().unwrap();
+            wait_for_stops.recv().unwrap();
+            observed.send(commands.try_recv().is_err()).unwrap();
+        })
+        .unwrap();
+        let mut active = Recording::Mp4 { session };
+        let Recording::Mp4 { session } = &mut active else {
+            unreachable!();
+        };
+        session.stop(false);
+        session.stop(false);
+        session.stop(true);
+        assert!(active.video_started(2));
+        let session = active.take_video(2).unwrap();
+        assert!(session.stage.exit_requested());
+        finished_stopping.send(()).unwrap();
+        session.join();
+        assert!(results.recv().unwrap());
+    }
 
     #[test]
     fn only_the_recording_controls_or_quit_can_stop_a_gif() {

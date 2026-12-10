@@ -118,7 +118,7 @@ fn live_display_and_region_in_each_audio_mode() {
 fn old_worker_result_cannot_take_a_retried_session_and_stops_are_coalesced() {
     let (observed, results) = mpsc::channel();
     let mut active = Some(Session::spawn(1, |_| {}).unwrap());
-    Session::take_finished(&mut active, 1).unwrap().join();
+    active.take_if(|session| session.id == 1).unwrap().join();
     active = Some(
         Session::spawn(2, move |commands| {
             commands.recv().unwrap();
@@ -126,14 +126,14 @@ fn old_worker_result_cannot_take_a_retried_session_and_stops_are_coalesced() {
         })
         .unwrap(),
     );
-    assert!(Session::take_finished(&mut active, 1).is_none());
+    assert!(active.take_if(|session| session.id == 1).is_none());
     let session = active.as_mut().unwrap();
     session.stop(false);
     session.stop(false);
     session.stop(true);
     session.stage.started();
     assert!(session.stage.exit_requested());
-    Session::take_finished(&mut active, 2).unwrap().join();
+    active.take_if(|session| session.id == 2).unwrap().join();
     assert!(results.recv().unwrap());
 }
 

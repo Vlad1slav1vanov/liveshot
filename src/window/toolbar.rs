@@ -361,11 +361,11 @@ mod tests {
             for key in [NamedKey::Enter, NamedKey::Space] {
                 assert_eq!(
                     editor_key(&targets, &mut state, key, false, false),
-                    (true, Some(Action::RecordVideo))
+                    crate::window::KeyOutcome::Action(Action::RecordVideo)
                 );
                 assert_eq!(
                     editor_key(&targets, &mut state, key, false, true),
-                    (true, None)
+                    crate::window::KeyOutcome::Consumed
                 );
             }
         }

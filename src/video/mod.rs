@@ -129,7 +129,10 @@ impl Session {
         })
     }
 
-    fn spawn(id: u64, run: impl FnOnce(Receiver<Instant>) + Send + 'static) -> Result<Self> {
+    pub(crate) fn spawn(
+        id: u64,
+        run: impl FnOnce(Receiver<Instant>) + Send + 'static,
+    ) -> Result<Self> {
         let (stop, commands) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("liveshot-mp4".into())
@@ -146,10 +149,6 @@ impl Session {
         if self.stage.stop(quit) {
             let _ = self.stop.send(Instant::now());
         }
-    }
-
-    pub fn take_finished(active: &mut Option<Self>, id: u64) -> Option<Self> {
-        active.take_if(|session| session.id == id)
     }
 
     pub fn join(self) {

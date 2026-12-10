@@ -30,11 +30,15 @@ impl LineEdit {
         self.caret
     }
 
-    pub(crate) fn insert(&mut self, text: &mut String, input: &str) {
+    pub(crate) fn insert(&mut self, text: &mut String, input: &str) -> bool {
         let input: String = input.chars().filter(|ch| !ch.is_control()).collect();
         if !input.is_empty() {
+            let changed = text[self.selected()] != input
+                || *self != Self::at(self.selected().start + input.len());
             self.replace(text, self.selected(), &input);
+            return changed;
         }
+        false
     }
 
     pub(crate) fn key(&mut self, text: &mut String, key: &Key, modifiers: ModifiersState) -> bool {
