@@ -5,10 +5,15 @@ use crate::{
     editor::Editor,
     model::{Capture, Command},
     recording::{Session, Stage},
+    window::live_recording::LiveRecording,
 };
 use anyhow::{Context, Result};
-use std::path::PathBuf;
-use winit::event_loop::ActiveEventLoop;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use tiny_skia::IntRect;
+use winit::{event::WindowEvent, event_loop::ActiveEventLoop, window::WindowId};
 
 #[derive(Default)]
 pub(super) enum Recording {
@@ -17,6 +22,8 @@ pub(super) enum Recording {
     Gif {
         session: Session,
         stage: Stage,
+        overlay: Option<Box<LiveRecording>>,
+        first_frame: Option<Instant>,
     },
     Mp4 {
         session: crate::video::Session,
@@ -44,12 +51,36 @@ impl Recording {
         }
     }
 
-    pub(super) fn gif_started(&mut self, id: u64) {
-        if let Self::Gif { session, stage } = self
+    pub(super) fn gif_started(&mut self, id: u64, started_at: Instant) {
+        if let Self::Gif {
+            session,
+            stage,
+            first_frame,
+            ..
+        } = self
             && session.id == id
+            && *stage == Stage::Starting
         {
             stage.started();
+            *first_frame = Some(started_at);
         }
+    }
+
+    pub(super) fn update_gif_timer(&mut self, now: Instant) -> Option<Instant> {
+        let Self::Gif {
+            first_frame: Some(first_frame),
+            overlay,
+            stage: Stage::Capturing,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let elapsed = now.saturating_duration_since(*first_frame);
+        if let Some(overlay) = overlay {
+            overlay.set_elapsed(Some(elapsed));
+        }
+        Some(*first_frame + Duration::from_secs(elapsed.as_secs() + 1))
     }
 
     pub(super) fn video_started(&mut self, id: u64) -> bool {
@@ -63,13 +94,20 @@ impl Recording {
     }
 
     fn stop_gif(&mut self, quit: bool) -> bool {
-        let Self::Gif { session, stage } = self else {
+        let Self::Gif {
+            session,
+            stage,
+            overlay,
+            ..
+        } = self
+        else {
             return false;
         };
         if !stage.stop(quit) {
             return false;
         }
         session.stop();
+        *overlay = None;
         true
     }
 
@@ -78,7 +116,7 @@ impl Recording {
             return None;
         }
         match std::mem::take(self) {
-            Self::Gif { session, stage } => Some((session, stage)),
+            Self::Gif { session, stage, .. } => Some((session, stage)),
             _ => None,
         }
     }
@@ -95,6 +133,25 @@ impl Recording {
 }
 
 impl App {
+    pub(super) fn gif_overlay_event(&mut self, id: WindowId, event: &WindowEvent) -> Result<bool> {
+        let Recording::Gif {
+            overlay: Some(overlay),
+            ..
+        } = &mut self.active_recording
+        else {
+            return Ok(false);
+        };
+        match overlay.window_event(id, event)? {
+            Some(stop) => {
+                if stop {
+                    self.handle_recording_command(Command::StopGif, false);
+                }
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
     pub(super) fn handle_recording_command(&mut self, command: Command, from_menu: bool) -> bool {
         if !matches!(self.active_recording, Recording::Gif { .. }) {
             return command == Command::StopGif;
@@ -154,7 +211,7 @@ impl App {
         }
     }
 
-    pub(super) fn start_gif(&mut self) -> Result<()> {
+    pub(super) fn start_gif(&mut self, el: &ActiveEventLoop) -> Result<()> {
         if self.busy || !self.active_recording.is_idle() {
             return Ok(());
         }
@@ -168,22 +225,47 @@ impl App {
             return Ok(());
         };
         #[cfg(windows)]
-        let region = match &editor.frame.display {
-            Some(Display::Windows(display)) => display.region(rect)?,
+        let (region, (x, y)) = match &editor.frame.display {
+            Some(Display::Windows(display)) => {
+                let (_, _, [x, y, _, _]) = display.identity();
+                (display.region(rect)?, (x, y))
+            }
             _ => anyhow::bail!("Исходный монитор записи недоступен"),
         };
         #[cfg(target_os = "macos")]
         let region = crate::recording::MacRegion::new(&editor.frame, rect)?;
 
         let ui = self.ui.as_ref().context("Окно выбора области закрыто")?;
+        #[cfg(windows)]
+        let scale = ui.window.scale_factor();
         #[cfg(target_os = "macos")]
-        {
-            use winit::platform::macos::WindowExtMacOS;
+        let (x, y, scale) = {
+            use winit::platform::macos::{MonitorHandleExtMacOS, WindowExtMacOS};
+            let Some(crate::model::Display::Mac(display)) = editor.frame.display else {
+                anyhow::bail!("Исходный монитор записи недоступен");
+            };
+            let monitor = el
+                .available_monitors()
+                .find(|monitor| monitor.native_id() == display)
+                .context("Исходный монитор записи недоступен")?;
+            let origin = monitor.position();
             ui.window.set_simple_fullscreen(false);
-        }
+            (origin.x, origin.y, monitor.scale_factor())
+        };
+        let display = IntRect::from_xywh(
+            x,
+            y,
+            editor.frame.pixels.width(),
+            editor.frame.pixels.height(),
+        )
+        .context("Недопустимые границы монитора записи GIF")?;
+        let selection = rect
+            .translate(x, y)
+            .context("Недопустимые координаты области записи GIF")?;
         ui.window.set_visible(false);
         self.close();
 
+        let overlay = LiveRecording::new(el, display, selection, scale)?;
         self.next_recording_id = self.next_recording_id.wrapping_add(1);
         let session = Session::spawn(
             self.next_recording_id,
@@ -194,14 +276,16 @@ impl App {
         self.active_recording = Recording::Gif {
             session,
             stage: Stage::default(),
+            overlay: Some(Box::new(overlay)),
+            first_frame: None,
         };
         #[cfg(windows)]
         self.update_recording_indicator(RecordingIndicator::Recording);
         Ok(())
     }
 
-    pub(super) fn gif_started(&mut self, id: u64) {
-        self.active_recording.gif_started(id);
+    pub(super) fn gif_started(&mut self, id: u64, first_frame: Instant) {
+        self.active_recording.gif_started(id, first_frame);
     }
 
     pub(super) fn gif_finished(&mut self, el: &ActiveEventLoop, id: u64, result: Result<PathBuf>) {
@@ -254,9 +338,11 @@ mod tests {
         let mut active = Recording::Gif {
             session,
             stage: Stage::Starting,
+            overlay: None,
+            first_frame: None,
         };
         assert!(!active.is_idle());
-        active.gif_started(1);
+        active.gif_started(1, Instant::now());
         assert!(!active.video_started(2));
         assert!(active.take_gif(1).is_none());
         assert!(active.take_video(2).is_none());
@@ -272,7 +358,7 @@ mod tests {
         let session = crate::video::Session::spawn(2, |_| {}).unwrap();
         let mut active = Recording::Mp4 { session };
         assert!(!active.is_idle());
-        active.gif_started(2);
+        active.gif_started(2, Instant::now());
         assert!(!active.video_started(1));
         assert!(active.take_video(1).is_none());
         assert!(active.take_gif(2).is_none());
@@ -294,15 +380,48 @@ mod tests {
         let mut active = Recording::Gif {
             session,
             stage: Stage::Starting,
+            overlay: None,
+            first_frame: None,
         };
         assert!(active.stop_gif(false));
         assert!(!active.stop_gif(false));
         assert!(!active.stop_gif(true));
-        active.gif_started(2);
+        let now = Instant::now();
+        active.gif_started(2, now);
+        assert_eq!(active.update_gif_timer(now), None);
         let (session, stage) = active.take_gif(2).unwrap();
         assert!(stage.exit_requested());
         session.join();
         assert!(results.recv().unwrap());
+    }
+
+    #[test]
+    fn gif_timer_follows_the_first_sample_and_stops_waking_when_finishing() {
+        let first = Instant::now();
+        let mut active = Recording::Gif {
+            session: Session::spawn_worker(2, |_| {}).unwrap(),
+            stage: Stage::Starting,
+            overlay: None,
+            first_frame: None,
+        };
+        assert_eq!(active.update_gif_timer(first), None);
+        active.gif_started(1, first);
+        assert_eq!(active.update_gif_timer(first), None);
+        active.gif_started(2, first);
+        assert_eq!(
+            active.update_gif_timer(first + Duration::from_millis(95)),
+            Some(first + Duration::from_secs(1))
+        );
+        assert_eq!(
+            active.update_gif_timer(first + Duration::from_secs(60)),
+            Some(first + Duration::from_secs(61))
+        );
+        assert!(active.stop_gif(false));
+        assert_eq!(
+            active.update_gif_timer(first + Duration::from_secs(61)),
+            None
+        );
+        active.take_gif(2).unwrap().0.join();
     }
 
     #[test]

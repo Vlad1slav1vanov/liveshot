@@ -1,129 +1,72 @@
-use super::{Action, Fonts, Group, IntRect, Interaction, Patch, Point, Rect, Target, outline, rgb};
-use crate::window::controls::Visual;
-use std::time::Instant;
+use super::{Action, Group, IntRect, Rect, Target};
+use crate::window::toolbar::{Button, Toolbar};
 
-#[derive(PartialEq)]
-pub(super) struct Controls {
-    pub bounds: Rect,
-    buttons: [(Target, Visual); 2],
-    scale: f32,
-}
-
-impl Controls {
-    pub fn new(
+impl Toolbar {
+    pub(super) fn gif_setup(
         window: IntRect,
         scale: f32,
-        can_start: bool,
+        selection: Option<Rect>,
         handles: [Option<Rect>; 8],
         size: Option<Rect>,
-    ) -> Option<Self> {
-        let (w, h) = (window.width() as f32, window.height() as f32);
-        let scale = scale.min(w / 286.).min(h / 72.);
-        let (width, height) = (262. * scale, 48. * scale);
-        let margin = 12. * scale;
-        let (right, bottom) = (w - width - margin, h - height - margin);
-        let bounds_at = |(x, y): (f32, f32)| Rect::from_xywh(x, y, width, height);
-        let default = bounds_at((right, margin))?;
-        let bounds = [
-            (right, margin),
-            (right, bottom),
-            (margin, margin),
-            (margin, bottom),
-            (right, bottom / 2.),
-            (margin, bottom / 2.),
-        ]
-        .into_iter()
-        .filter_map(bounds_at)
-        .find(|bounds| {
-            handles
-                .into_iter()
-                .flatten()
-                .chain(size)
-                .all(|occupied| bounds.intersect(&occupied).is_none())
-        })
-        .unwrap_or(default);
-        let button = |offset, width: f32, action, enabled| {
-            Rect::from_xywh(
-                bounds.left() + offset * scale,
-                bounds.top() + 6. * scale,
-                width * scale,
-                36. * scale,
-            )
-            .map(|r| {
-                (
-                    Target::button(r, action, Group::Output, enabled),
-                    Visual::default(),
-                )
-            })
+    ) -> Self {
+        let Some(selection) = selection else {
+            return Self::default();
         };
-        Some(Self {
-            bounds,
-            buttons: [
-                button(6., 160., Action::StartRecording, can_start)?,
-                button(172., 84., Action::Close, true)?,
-            ],
-            scale,
-        })
-    }
-
-    pub fn targets(&self) -> impl Iterator<Item = Target> + '_ {
-        std::iter::once(Target::pointer(self.bounds, Action::PanelBackground))
-            .chain(self.buttons.iter().map(|(target, _)| *target))
-    }
-
-    pub fn update(&mut self, state: &Interaction, now: Instant) {
-        for (target, visual) in &mut self.buttons {
-            *visual = state.visual(*target, now);
-        }
-    }
-
-    pub fn paint(&self, patch: &mut Patch<'_>, fonts: &mut Fonts) {
-        let scale = self.scale;
-        patch.rounded_rect(self.bounds, 8. * scale, rgb([32, 38, 48]));
-        for ((target, visual), label) in self.buttons.into_iter().zip(["Начать запись", "Отмена"])
-        {
-            let bounds = target.bounds;
-            let primary = target.action == Action::StartRecording;
-            let color: [u8; 3] = match (target.enabled, primary, visual.pressed) {
-                (false, _, _) => [43, 49, 59],
-                (true, true, true) => [133, 34, 49],
-                (true, true, false) => [168, 45, 59],
-                (true, false, true) => [56, 70, 90],
-                (true, false, false) => [43, 52, 67],
-            };
-            let color = color.map(|channel| channel + ((u16::from(visual.hover) * 18) / 255) as u8);
-            patch.rounded_rect(bounds, 6. * scale, rgb(color));
-            let font_size = 14. * scale;
-            let at = Point::new(
-                bounds.left() + (bounds.width() - fonts.width(label, font_size)) / 2.,
-                bounds.top() + 9. * scale,
-            );
-            let clip = patch.local_bounds(Some(bounds));
-            if let Some(clip) = clip {
-                let text_color = if target.enabled {
-                    super::LIGHT
-                } else {
-                    [153, 162, 176]
-                };
-                fonts.draw_clipped(
-                    &mut patch.pixels,
-                    Point::new(
-                        at.x - patch.bounds.left() as f32,
-                        at.y - patch.bounds.top() as f32,
-                    ),
-                    label,
-                    font_size,
-                    text_color,
-                    Some(clip),
-                );
-            }
-            if visual.focused
-                && let Some(focus) = bounds.inset(2. * scale, 2. * scale)
-            {
-                for edge in outline(focus, 2. * scale) {
-                    patch.fill(edge, rgb([185, 225, 255]));
-                }
-            }
+        let (w, h) = (window.width() as f32, window.height() as f32);
+        let scale = scale.min(w / 96.).min(h / 56.);
+        let side = 32. * scale;
+        let padding = 4. * scale;
+        let gap = 10. * scale;
+        let (width, height) = (2. * side + 3. * padding, side + 2. * padding);
+        let right = (selection.right() - width).clamp(0., w - width);
+        let bottom = (selection.bottom() - height).clamp(0., h - height);
+        let outside = [
+            (right, selection.bottom() + gap),
+            (right, selection.top() - gap - height),
+            (selection.right() + gap, bottom),
+            (selection.left() - gap - width, bottom),
+        ];
+        let fallback = [
+            (right - gap, bottom - gap),
+            (w - width, h - height),
+            (w - width, 0.),
+            (0., h - height),
+            (0., 0.),
+        ];
+        let Some(panel) = outside
+            .into_iter()
+            .chain(fallback)
+            .filter_map(|(x, y)| Rect::from_xywh(x, y, width, height))
+            .find(|panel| {
+                panel.intersect(&window.to_rect()) == Some(*panel)
+                    && handles
+                        .into_iter()
+                        .flatten()
+                        .chain(size)
+                        .all(|occupied| panel.intersect(&occupied).is_none())
+            })
+        else {
+            return Self::default();
+        };
+        Self {
+            panels: [None, Some(panel)],
+            radius: 8. * scale,
+            slots: std::array::from_fn(|index| {
+                let action = *[Action::StartRecording, Action::Close].get(index)?;
+                let bounds = Rect::from_xywh(
+                    panel.left() + padding + index as f32 * (side + padding),
+                    panel.top() + padding,
+                    side,
+                    side,
+                )?;
+                Some(Button {
+                    target: Target::button(bounds, action, Group::GifSetup, true),
+                    selected: false,
+                    swatch: [0; 3],
+                    width: 0.,
+                    visual: Default::default(),
+                })
+            }),
         }
     }
 }
@@ -133,44 +76,110 @@ mod tests {
     use super::*;
     use crate::{
         editor::{Editor, View},
-        model::Capture,
+        fonts::Fonts,
+        model::{Capture, Point},
+        window::{
+            KeyOutcome, Press,
+            controls::{Interaction, editor_key, hit},
+        },
     };
+    use std::time::{Duration, Instant};
     use tiny_skia::Pixmap;
+    use winit::keyboard::NamedKey;
 
     #[test]
-    fn gif_selection_requires_a_confirmed_nonempty_rect_and_reuses_resize_handles() {
+    fn gif_buttons_follow_confirmed_bounds_and_accept_pointer_and_keyboard() {
         let mut editor = Editor::new(Capture {
             pixels: Pixmap::new(700, 500).unwrap(),
             display: None,
             selected: false,
         });
         editor.gif_selection = true;
-        let render = |editor: &Editor| {
+        let window = IntRect::from_xywh(0, 0, 700, 500).unwrap();
+        let layout = |editor: &Editor| {
             let view = View::fit(&editor.frame.pixels, 700, 500);
-            let window = IntRect::from_xywh(0, 0, 700, 500).unwrap();
             super::super::Layout::new(editor, view, window, 1.)
         };
-        let start_enabled = |editor: &Editor| {
-            let layout = render(editor);
-            assert!(layout.toolbar.buttons().next().is_none());
-            layout
-                .targets()
-                .find(|target| target.action == Action::StartRecording)
-                .unwrap()
-                .enabled
-        };
+        let start = Point::new(30., 90.);
+        let end = Point::new(230., 290.);
+        assert!(layout(&editor).targets().next().is_none());
+        editor.press(start, 9.);
+        editor.motion(end);
+        assert!(layout(&editor).targets().next().is_none());
+        editor.release(end);
 
-        assert!(!start_enabled(&editor));
-        editor.press(Point::new(30., 90.), 9.);
-        editor.motion(Point::new(230., 290.));
-        assert!(!start_enabled(&editor));
-        editor.release(Point::new(230., 290.));
-        assert!(start_enabled(&editor));
+        let below = layout(&editor).toolbar.panels[1].unwrap();
+        assert!(below.top() > end.y);
 
-        editor.press(Point::new(230., 290.), 9.);
-        editor.release(Point::new(330., 340.));
+        editor.press(end, 9.);
+        editor.release(Point::new(330., 496.));
         let rect = editor.rect.unwrap();
-        assert_eq!((rect.width(), rect.height()), (300, 250));
-        assert!(start_enabled(&editor));
+        assert_eq!((rect.width(), rect.height()), (300, 406));
+        let mut layout = layout(&editor);
+        let above = layout.toolbar.panels[1].unwrap();
+        assert!(above.bottom() < 90.);
+        assert!(
+            layout
+                .handles
+                .iter()
+                .flatten()
+                .all(|handle| handle.intersect(&above).is_none())
+        );
+
+        let targets: Vec<_> = layout.targets().collect();
+        let button = |action| {
+            targets
+                .iter()
+                .copied()
+                .find(|t| t.action == action)
+                .unwrap()
+        };
+        let start_button = button(Action::StartRecording);
+        let close_button = button(Action::Close);
+        let start_point = Point::new(
+            start_button.bounds.left() + 1.,
+            start_button.bounds.top() + 1.,
+        );
+        let now = Instant::now();
+        let mut controls = Interaction::default();
+        assert_eq!(controls.press(Some(start_button)), Press::Control);
+        assert_eq!(controls.release(None), None);
+        assert_eq!(controls.press(Some(start_button)), Press::Control);
+        assert_eq!(
+            controls.release(hit(&targets, start_point)),
+            Some(Action::StartRecording)
+        );
+        assert_eq!(controls.press(Some(close_button)), Press::Control);
+        assert_eq!(controls.release(Some(Action::Close)), Some(Action::Close));
+
+        let mut fonts = Fonts::default();
+        controls.pointer_moved(Some(start_button), now, true);
+        layout.update_controls(
+            &mut controls,
+            &targets,
+            Some(start_point),
+            now + Duration::from_secs(1),
+            &mut fonts,
+        );
+        assert_eq!(layout.tooltip.as_ref().unwrap().text, "Начать запись");
+
+        controls.focus = None;
+        let key = |state: &mut Interaction, key, backwards| {
+            editor_key(&targets, state, key, backwards, false)
+        };
+        assert_eq!(key(&mut controls, NamedKey::Tab, false), KeyOutcome::Redraw);
+        assert_eq!(
+            key(&mut controls, NamedKey::Enter, false),
+            KeyOutcome::Action(Action::StartRecording)
+        );
+        assert_eq!(key(&mut controls, NamedKey::Tab, false), KeyOutcome::Redraw);
+        assert_eq!(
+            key(&mut controls, NamedKey::Space, false),
+            KeyOutcome::Action(Action::Close)
+        );
+        layout.update_controls(&mut controls, &targets, None, now, &mut fonts);
+        assert_eq!(layout.tooltip.as_ref().unwrap().text, "Отмена · Esc");
+        assert_eq!(key(&mut controls, NamedKey::Tab, true), KeyOutcome::Redraw);
+        assert_eq!(controls.focus, Some(Action::StartRecording));
     }
 }

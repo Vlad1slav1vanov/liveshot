@@ -14,6 +14,8 @@ pub(super) enum Group {
     Tabs,
     Tools,
     Output,
+    #[cfg(any(windows, target_os = "macos"))]
+    GifSetup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -285,6 +287,19 @@ pub(super) fn editor_key(
     };
 
     match key {
+        #[cfg(any(windows, target_os = "macos"))]
+        NamedKey::Tab | NamedKey::ArrowLeft | NamedKey::ArrowRight
+            if targets
+                .iter()
+                .any(|target| target.group == Some(Group::GifSetup)) =>
+        {
+            state.keyboard_focus(step(
+                buttons(Group::GifSetup),
+                state.focus,
+                backwards || key == NamedKey::ArrowLeft,
+            ));
+            KeyOutcome::Redraw
+        }
         NamedKey::Tab => {
             let groups = [None, Some(Group::Tools), Some(Group::Output)]
                 .into_iter()

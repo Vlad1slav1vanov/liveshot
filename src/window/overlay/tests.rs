@@ -66,6 +66,80 @@ fn assert_same_pixels(canvas: &Pixmap, full: &Pixmap) {
 }
 
 #[test]
+fn selection_hint_moves_and_clears_without_leaving_pixels() {
+    let mut editor = editor();
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    let mut fonts = Fonts::default();
+    let first = Point::new(400., 70.);
+    let edge = Point::new(859., 479.);
+    let mut render = |preview: &mut Preview, editor: &Editor, pointer| {
+        let render = |preview: &mut Preview, canvas: &mut Pixmap, fonts: &mut Fonts| {
+            preview
+                .render_with_controls(
+                    canvas,
+                    fonts,
+                    editor,
+                    &mut Vec::new(),
+                    FrameOptions {
+                        notice: "",
+                        scale: 1.5,
+                        controls: &mut Interaction::default(),
+                        pointer: Some(pointer),
+                        now: Instant::now(),
+                    },
+                )
+                .unwrap()
+        };
+        let damage = render(preview, &mut canvas, &mut fonts);
+        let mut full = Pixmap::new(860, 480).unwrap();
+        render(&mut Preview::default(), &mut full, &mut fonts);
+        assert_same_pixels(&canvas, &full);
+        damage
+    };
+
+    assert!(render(&mut preview, &editor, first).full);
+    let hint = preview.layout.as_ref().unwrap().tooltip.as_ref().unwrap();
+    assert_eq!(hint.text, "Выберите область");
+    assert!(hint.bounds.top() > first.y);
+
+    assert!(!render(&mut preview, &editor, edge).full);
+    let hint = preview.layout.as_ref().unwrap().tooltip.as_ref().unwrap();
+    assert!(hint.bounds.bottom() < edge.y);
+    assert!(hint.bounds.right() <= 860.);
+
+    editor.press(edge, 6.);
+    assert!(!render(&mut preview, &editor, edge).full);
+    assert!(preview.layout.as_ref().unwrap().tooltip.is_none());
+
+    editor.release(edge);
+    assert!(!render(&mut preview, &editor, edge).full);
+    assert!(preview.layout.as_ref().unwrap().tooltip.is_some());
+}
+
+#[test]
+fn selected_icon_uses_its_background_color_at_the_former_marker_position() {
+    let mut editor = editor();
+    editor.press(Point::new(100., 90.), 6.);
+    editor.release(Point::new(420., 300.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    preview
+        .render(&mut canvas, &mut Fonts::default(), &editor, "", 1.)
+        .unwrap();
+    let pen = preview
+        .buttons()
+        .find(|button| button.target.action == Action::Edit(EditAction::Tool(Tool::Pen)))
+        .unwrap();
+    let at = pen.target.bounds;
+    let pixel = canvas
+        .pixel((at.left() + 3.) as u32, (at.top() + 12.) as u32)
+        .unwrap();
+    assert_eq!((pixel.red(), pixel.green(), pixel.blue()), (48, 80, 119));
+}
+
+#[test]
 fn icon_blending_matches_full_paint_when_clipped_at_each_edge() {
     let mut icon = Pixmap::new(20, 20).unwrap();
     for (index, rgba) in icon
@@ -342,13 +416,31 @@ fn focus_hover_tooltip_and_surface_restoration_match_full_paint() {
             .unwrap()
     };
     let (pen_target, text_target) = (target(pen), target(text));
-    controls.keyboard_focus(Some(pen));
+    assert_eq!(
+        editor_key(&targets, &mut controls, NamedKey::Tab, false, false),
+        crate::window::KeyOutcome::Redraw
+    );
+    assert_eq!(
+        controls.focus,
+        Some(Action::Edit(EditAction::Tool(Tool::Arrow)))
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            editor_key(&targets, &mut controls, NamedKey::ArrowDown, false, false),
+            crate::window::KeyOutcome::Redraw
+        );
+    }
+    assert_eq!(controls.focus, Some(pen));
     assert!(!render(&mut preview, &mut targets, &mut controls, None, 1).full);
     assert_eq!(
         editor_key(&targets, &mut controls, NamedKey::ArrowDown, false, false),
         crate::window::KeyOutcome::Redraw
     );
     assert_eq!(controls.focus, Some(text));
+    assert_eq!(
+        editor_key(&targets, &mut controls, NamedKey::Space, false, false),
+        crate::window::KeyOutcome::Action(text)
+    );
     assert_eq!(
         editor_key(&targets, &mut controls, NamedKey::Space, false, true),
         crate::window::KeyOutcome::Consumed

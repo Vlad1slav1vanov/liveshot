@@ -2,7 +2,6 @@ use super::Session;
 use crate::{
     app::Event,
     model::{Capture, Display},
-    settings::AudioSources,
     video::DisplayStream,
 };
 use anyhow::{Context, Result, ensure};
@@ -50,14 +49,7 @@ impl Region {
     }
 
     fn open(self) -> Result<impl FnMut(&mut Vec<u8>) -> Result<bool>> {
-        let mut stream = DisplayStream::open(
-            self.display,
-            Some(self.display_size),
-            AudioSources {
-                microphone: false,
-                system: false,
-            },
-        )?;
+        let mut stream = DisplayStream::open_gif(self.display, self.display_size)?;
         Ok(move |rgba: &mut Vec<u8>| {
             stream.poll_screen(|bgra, stride| copy_rgba_region(self.rect, bgra, stride, rgba))
         })

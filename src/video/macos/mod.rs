@@ -23,6 +23,7 @@ unsafe extern "C" {
         id: u32,
         system: bool,
         mic: bool,
+        exclude_own_application: bool,
         out: &mut *mut c_void,
         width: &mut u32,
         height: &mut u32,
@@ -88,10 +89,23 @@ pub(crate) struct DisplayStream {
 }
 
 impl DisplayStream {
-    pub(crate) fn open(
+    pub(crate) fn open_gif(display: u32, expected_size: IntSize) -> Result<Self> {
+        Self::open(
+            display,
+            Some(expected_size),
+            AudioSources {
+                microphone: false,
+                system: false,
+            },
+            true,
+        )
+    }
+
+    fn open(
         display: u32,
         expected_size: Option<IntSize>,
         audio: AudioSources,
+        exclude_own_application: bool,
     ) -> Result<Self> {
         let (mut width, mut height, mut handle) = (0, 0, ptr::null_mut());
         check(unsafe {
@@ -99,6 +113,7 @@ impl DisplayStream {
                 display,
                 audio.system,
                 audio.microphone,
+                exclude_own_application,
                 &mut handle,
                 &mut width,
                 &mut height,
@@ -138,7 +153,7 @@ pub(super) struct Source {
 
 impl Source {
     pub fn new(target: Target, audio: AudioSources) -> Result<Self> {
-        let stream = DisplayStream::open(target.display, target.expected_size, audio)?;
+        let stream = DisplayStream::open(target.display, target.expected_size, audio, false)?;
         let frame = Frame::new(stream.display_size, target.selection)?;
         Ok(Self { stream, frame })
     }

@@ -28,7 +28,7 @@ pub(crate) enum Event {
     #[cfg(any(windows, target_os = "macos"))]
     GifSelection(Result<Capture>),
     #[cfg(any(windows, target_os = "macos"))]
-    GifStarted(u64),
+    GifStarted(u64, Instant),
     #[cfg(any(windows, target_os = "macos"))]
     GifFinished(u64, Result<PathBuf>),
     #[cfg(any(windows, target_os = "macos"))]
@@ -96,7 +96,7 @@ impl ApplicationHandler<Event> for App {
             #[cfg(any(windows, target_os = "macos"))]
             Event::GifSelection(result) => self.gif_selection(el, result),
             #[cfg(any(windows, target_os = "macos"))]
-            Event::GifStarted(id) => self.gif_started(id),
+            Event::GifStarted(id, first_frame) => self.gif_started(id, first_frame),
             #[cfg(any(windows, target_os = "macos"))]
             Event::GifFinished(id, result) => self.gif_finished(el, id, result),
             #[cfg(any(windows, target_os = "macos"))]
@@ -178,10 +178,27 @@ impl ApplicationHandler<Event> for App {
             self.redraw();
             update = None;
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(next_second) = self.active_recording.update_gif_timer(Instant::now()) {
+            update = Some(update.map_or(next_second, |control| control.min(next_second)));
+        }
         el.set_control_flow(update.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(any(windows, target_os = "macos"))]
+        match self.gif_overlay_event(id, &event) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => {
+                self.handle_recording_command(Command::StopGif, false);
+                self.notice(
+                    el,
+                    format!("Не удалось показать панель записи GIF. {error:#}"),
+                );
+                return;
+            }
+        }
         #[cfg(windows)]
         if self.picker.owns_window(id) {
             if let Err(error) = self.picker_input(el, id, event) {

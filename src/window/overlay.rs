@@ -183,6 +183,10 @@ impl Preview {
         targets.clear();
         targets.extend(layout.targets());
         layout.update_controls(controls, targets, pointer, now, fonts);
+        if editor.waiting_for_selection() {
+            layout.tooltip = pointer
+                .and_then(|point| Tooltip::selection_hint(point, window, layout.scale, fonts));
+        }
         self.icons.update(&layout.toolbar, scale as f32);
         let base = self.background.image(editor);
         let content = Content {
@@ -260,8 +264,6 @@ struct Layout {
     handles: [Option<Rect>; 8],
     size: Option<SizeBadge>,
     toolbar: Toolbar,
-    #[cfg(any(windows, target_os = "macos"))]
-    recording: Option<recording::Controls>,
     draft: Option<(u64, Rect)>,
     text: Option<Field>,
     palette: Option<PaletteLayout>,
@@ -283,21 +285,6 @@ impl Layout {
             let end = view.screen(Point::new(rect.right() as f32, rect.bottom() as f32));
             Rect::from_ltrb(start.x, start.y, end.x, end.y)
         });
-        #[cfg(any(windows, target_os = "macos"))]
-        let gif_selection = editor.gif_selection;
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let gif_selection = false;
-        let toolbar = if gif_selection {
-            Toolbar::default()
-        } else {
-            Toolbar::layout(
-                editor,
-                selection,
-                window.width() as f32,
-                window.height() as f32,
-                scale,
-            )
-        };
         let handles = Handle::ALL.map(|handle| {
             let at = view.screen(handle.center(editor.rect?));
             let radius = (4. * scale).round().max(2.);
@@ -306,17 +293,28 @@ impl Layout {
         let size = selection
             .zip(editor.rect)
             .and_then(|(selection, source)| SizeBadge::new(source, selection, window, scale));
+        let annotation_toolbar = || {
+            Toolbar::layout(
+                editor,
+                selection,
+                window.width() as f32,
+                window.height() as f32,
+                scale,
+            )
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let toolbar = annotation_toolbar();
         #[cfg(any(windows, target_os = "macos"))]
-        let recording = if gif_selection {
-            recording::Controls::new(
+        let toolbar = if editor.gif_selection {
+            Toolbar::gif_setup(
                 window,
                 scale,
-                selection.is_some() && editor.selection_confirmed(),
+                selection.filter(|_| editor.selection_confirmed()),
                 handles,
                 size.as_ref().map(|size| size.bounds),
             )
         } else {
-            None
+            annotation_toolbar()
         };
         let text = editor.text_field().and_then(|(point, value, edit, size)| {
             Field::caption(
@@ -340,8 +338,6 @@ impl Layout {
             handles,
             size,
             toolbar,
-            #[cfg(any(windows, target_os = "macos"))]
-            recording,
             draft: if text.is_some() {
                 None
             } else {
@@ -354,15 +350,11 @@ impl Layout {
     }
 
     fn targets(&self) -> impl Iterator<Item = Target> + '_ {
-        let targets = self
-            .text
+        self.text
             .iter()
             .map(|field| Target::pointer(field.bounds, Action::TextField))
             .chain(self.toolbar.targets())
-            .chain(self.palette.iter().flat_map(PaletteLayout::hits));
-        #[cfg(any(windows, target_os = "macos"))]
-        let targets = targets.chain(self.recording.iter().flat_map(recording::Controls::targets));
-        targets
+            .chain(self.palette.iter().flat_map(PaletteLayout::hits))
     }
 
     fn update_controls(
@@ -377,11 +369,6 @@ impl Layout {
         state.sync_hover(pointer.and_then(|point| target_at(targets, point)), now);
         for button in self.toolbar.slots.iter_mut().flatten() {
             button.visual = state.visual(button.target, now);
-        }
-        #[cfg(any(windows, target_os = "macos"))]
-        if let Some(recording) = &mut self.recording {
-            recording.update(state, now);
-            return;
         }
         self.tooltip = state.tooltip(now).and_then(|action| {
             let target = targets
@@ -445,12 +432,6 @@ impl Layout {
             if old != new {
                 damage.add(old.and_then(|button| clip(button.target.bounds)));
                 damage.add(new.and_then(|button| clip(button.target.bounds)));
-            }
-        }
-        #[cfg(any(windows, target_os = "macos"))]
-        if self.recording != previous.recording {
-            for controls in [&self.recording, &previous.recording].into_iter().flatten() {
-                damage.add(clip(controls.bounds));
             }
         }
         if self.tooltip != previous.tooltip {
@@ -578,12 +559,6 @@ impl Layout {
                 paint_toolbar_button(patch, button, icon, self.scale);
             }
         }
-        #[cfg(any(windows, target_os = "macos"))]
-        if let Some(recording) = &self.recording
-            && patch.intersects(recording.bounds)
-        {
-            recording.paint(patch, fonts);
-        }
         if let Some(palette) = &self.palette
             && patch.intersects(palette.bounds)
         {
@@ -616,15 +591,6 @@ fn paint_toolbar_button(
         let color = color.map(|channel| channel + ((u16::from(visual.hover) * 23) / 255) as u8);
         patch.rounded_rect(bounds, 5. * scale, rgb(color));
     }
-    if button.selected {
-        let marker = Rect::from_xywh(
-            bounds.left() + 2. * scale,
-            bounds.top() + 9. * scale,
-            2. * scale,
-            bounds.height() - 18. * scale,
-        );
-        patch.fill(marker, Color::from_rgba8(124, 191, 255, 255));
-    }
     let center = Point::new(
         (bounds.left() + bounds.right()) / 2.,
         (bounds.top() + bounds.bottom()) / 2.,
@@ -640,7 +606,7 @@ fn paint_toolbar_button(
     } else {
         match button.target.action {
             #[cfg(any(windows, target_os = "macos"))]
-            Action::RecordVideo => {
+            Action::RecordVideo | Action::StartRecording => {
                 if let Some(dot) = Rect::from_xywh(
                     center.x - 7. * scale,
                     center.y - 7. * scale,
@@ -695,6 +661,36 @@ struct Tooltip {
 }
 
 impl Tooltip {
+    fn selection_hint(
+        point: Point,
+        window: IntRect,
+        scale: f32,
+        fonts: &mut Fonts,
+    ) -> Option<Self> {
+        let text = "Выберите область";
+        let w = window.width() as f32;
+        let h = window.height() as f32;
+        let width = (fonts.width(text, 13. * scale).ceil() + 16. * scale).min(w);
+        let height = (25. * scale).min(h);
+        let gap = 16. * scale;
+        let x = point.x.clamp(0., w - width);
+        let below = point.y + gap;
+        let y = if below + height <= h {
+            below
+        } else {
+            point.y - gap - height
+        };
+        Some(Self {
+            bounds: Rect::from_xywh(
+                x.round(),
+                y.clamp(0., h - height).round(),
+                width.floor(),
+                height.floor(),
+            )?,
+            text,
+        })
+    }
+
     fn new(target: Target, window: IntRect, scale: f32, fonts: &mut Fonts) -> Option<Self> {
         use crate::editor::{EditAction as Edit, Tool};
         let text = match target.action {
@@ -710,6 +706,10 @@ impl Tooltip {
             Action::Copy => "Копировать",
             #[cfg(any(windows, target_os = "macos"))]
             Action::RecordVideo => "Записать",
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::StartRecording => "Начать запись",
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::Close if target.group == Some(Group::GifSetup) => "Отмена · Esc",
             Action::Save if cfg!(target_os = "macos") => "Сохранить · ⌘S",
             Action::Save => "Сохранить · Ctrl+S",
             Action::Close => "Закрыть · Esc",

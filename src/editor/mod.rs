@@ -255,6 +255,10 @@ impl Editor {
         self.selection_confirmed
     }
 
+    pub(crate) fn waiting_for_selection(&self) -> bool {
+        self.rect.is_none() && self.gesture.is_none()
+    }
+
     pub fn typing(&self) -> bool {
         matches!(self.draft.as_ref().map(|m| &m.shape), Some(Shape::Text(..)))
     }

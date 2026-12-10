@@ -260,9 +260,11 @@ impl App {
             return;
         };
 
+        let pointer_changed = ui.pointer != Some(self.pointer);
         let controls_changed = ui.move_pointer(self.pointer, self.editor.is_some());
         let mut changed = false;
         if let Some(editor) = &mut self.editor {
+            changed = pointer_changed && editor.waiting_for_selection();
             let view = ui.view(editor);
             let point = view.image(self.pointer);
             let radius = HANDLE_RADIUS * ui.window.scale_factor() as f32 / view.scale;
@@ -325,6 +327,7 @@ impl App {
             let time = ui.trace.as_ref().map(|_| InputTime::now());
             let view = ui.view(editor);
             let point = view.image(self.pointer);
+            let was_waiting = editor.waiting_for_selection();
             let had_selection = editor.rect.is_some();
 
             let kind = if state == ElementState::Pressed {
@@ -350,7 +353,10 @@ impl App {
                 trace.input(time, kind, point, false);
             }
 
-            if had_selection || editor.rect.is_some() {
+            if was_waiting != editor.waiting_for_selection()
+                || had_selection
+                || editor.rect.is_some()
+            {
                 self.redraw();
             }
         }

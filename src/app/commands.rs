@@ -167,6 +167,7 @@ impl App {
                 let timing = started.map(|started| (started, ticks()));
                 let _ = proxy.send_event(Event::EditorFonts(window, fonts, timing));
             });
+        self.pointer = ui.pointer.unwrap_or_default();
         self.editor = Some(editor);
         self.ui = Some(ui);
         self.redraw();
@@ -224,7 +225,7 @@ impl App {
             }
             Action::Close => self.close(),
             #[cfg(any(windows, target_os = "macos"))]
-            Action::StartRecording => self.start_gif()?,
+            Action::StartRecording => self.start_gif(el)?,
             Action::PanelBackground => {}
             Action::TextField => {
                 if let (Some(editor), Some(ui)) = (&mut self.editor, &mut self.ui)

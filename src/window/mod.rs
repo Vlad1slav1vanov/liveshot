@@ -2,6 +2,8 @@ mod background;
 mod controls;
 mod damage;
 pub(crate) mod interaction_trace;
+#[cfg(any(test, windows, target_os = "macos"))]
+pub(crate) mod live_recording;
 mod overlay;
 #[cfg(windows)]
 pub(crate) mod picker;
@@ -120,6 +122,28 @@ pub(crate) fn capture_attributes(
         .with_decorations(false))
 }
 
+fn selection_pointer(window: &Window, frame: &crate::model::Capture) -> Option<Point> {
+    let size = window.inner_size();
+    #[cfg(target_os = "macos")]
+    {
+        let crate::model::Display::Mac(id) = frame.display.as_ref()?;
+        crate::capture::mac_cursor_on_display(*id, size.width, size.height)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        frame.display.as_ref()?;
+        #[cfg(windows)]
+        let (x, y) = crate::capture::physical_cursor().ok()?;
+        #[cfg(target_os = "linux")]
+        let (x, y) = crate::capture::x11_cursor().ok()?;
+        let origin = window.inner_position().ok()?;
+        let (x, y) = (x - origin.x, y - origin.y);
+        ((0..i64::from(size.width)).contains(&i64::from(x))
+            && (0..i64::from(size.height)).contains(&i64::from(y)))
+        .then(|| Point::new(x as f32, y as f32))
+    }
+}
+
 impl WindowUi {
     pub(crate) fn preload_editor_fonts(scale: f32) -> Fonts {
         Fonts::preload(["#0123456789ABCDEF"], 14. * scale)
@@ -207,6 +231,10 @@ impl WindowUi {
 
         let trace = editor.and_then(|_| interaction_trace::Trace::from_env());
         let window = el.create_window(attrs)?;
+        #[cfg(windows)]
+        if editor.is_some_and(|editor| editor.gif_selection) {
+            surface::disable_capture_transitions(&window)?;
+        }
         let mut ui = Self::from_window(window)?;
         #[cfg(target_os = "macos")]
         if editor.is_some_and(|editor| !editor.frame.selected) {
@@ -215,8 +243,11 @@ impl WindowUi {
             use winit::platform::macos::WindowExtMacOS;
             ui.window.set_simple_fullscreen(true);
         }
-        if editor.is_some() {
+        if let Some(editor) = editor {
             ui.set_cursor(CursorIcon::Crosshair);
+            if editor.waiting_for_selection() {
+                ui.pointer = selection_pointer(&ui.window, &editor.frame);
+            }
         }
         ui.trace = trace;
         Ok(ui)

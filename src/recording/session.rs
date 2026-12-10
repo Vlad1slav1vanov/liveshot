@@ -31,8 +31,8 @@ impl Session {
                 let read_frame = open()?;
                 let directory = Settings::destination(directory)?;
                 storage::save_gif(&directory, |output| {
-                    write_frames(output, size, &requests, read_frame, || {
-                        let _ = proxy.send_event(Event::GifStarted(id));
+                    write_frames(output, size, &requests, read_frame, |first_frame| {
+                        let _ = proxy.send_event(Event::GifStarted(id, first_frame));
                     })
                 })
             })();

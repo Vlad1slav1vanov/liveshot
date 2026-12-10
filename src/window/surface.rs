@@ -210,7 +210,32 @@ fn copy_regions(target: &mut [u32], source: &[[u8; 4]], stride: usize, regions: 
 }
 
 #[cfg(windows)]
-fn hwnd(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
+pub(super) fn disable_capture_transitions(window: &Window) -> Result<()> {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
+    };
+    use windows_sys::core::BOOL;
+
+    let hwnd = hwnd(window).ok_or_else(|| anyhow::anyhow!("Окно выбора GIF недоступно"))?;
+    let disabled: BOOL = 1;
+    // DwmFlush can return while the compositor is still animating the hidden editor.
+    let status = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            (&raw const disabled).cast(),
+            size_of::<BOOL>() as u32,
+        )
+    };
+    anyhow::ensure!(
+        status >= 0,
+        "Не удалось отключить анимацию окна GIF ({status:#x})"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn hwnd(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     let handle = window.window_handle().ok()?;

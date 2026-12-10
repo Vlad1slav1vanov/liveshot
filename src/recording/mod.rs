@@ -29,7 +29,7 @@ fn write_frames(
     (width, height): (u32, u32),
     stop: &Receiver<Instant>,
     mut read_frame: impl FnMut(&mut Vec<u8>) -> Result<bool>,
-    started: impl FnOnce(),
+    started: impl FnOnce(Instant),
 ) -> Result<()> {
     let mut gif = gif::GifEncoder::new(output, width, height)?;
     let mut pixels = Vec::new();
@@ -47,7 +47,7 @@ fn write_frames(
         std::thread::sleep(FIRST_FRAME_POLL_INTERVAL.min(remaining));
     };
     gif.push_frame(&mut pixels, Duration::ZERO)?;
-    started();
+    started(first);
 
     let mut captured_at = first;
     let stopped_at = loop {
@@ -121,7 +121,7 @@ mod tests {
                     frames += 1;
                     Ok(true)
                 },
-                || {},
+                |_| {},
             )
         })
         .unwrap();
@@ -149,7 +149,7 @@ mod tests {
                     pixels.extend_from_slice(&[0, 0, 0, 255]);
                     Ok(true)
                 },
-                || {},
+                |_| {},
             )
         })
         .unwrap_err();
@@ -168,7 +168,7 @@ mod tests {
                     pixels.extend_from_slice(&[0, 0, 0, 255]);
                     Ok(true)
                 },
-                || {},
+                |_| {},
             )
         })
         .unwrap();
@@ -188,26 +188,32 @@ mod tests {
         stop.send(Instant::now()).unwrap();
         let mut bytes = Vec::new();
         let mut polls = 0;
-        let started = Cell::new(false);
+        let started = Cell::new(None);
+        let last_empty_poll = Cell::new(None);
+        let before_live_sample = Cell::new(None);
         write_frames(
             &mut bytes,
             (1, 1),
             &commands,
             |pixels| {
-                assert!(!started.get());
+                assert!(started.get().is_none());
                 polls += 1;
                 if polls < 3 {
+                    last_empty_poll.set(Some(Instant::now()));
                     return Ok(false);
                 }
+                before_live_sample.set(Some(Instant::now()));
                 pixels.extend_from_slice(&[255, 0, 0, 255]);
                 Ok(true)
             },
-            || started.set(true),
+            |first| started.set(Some(first)),
         )
         .unwrap();
 
         let mut decoder = ::gif::Decoder::new(bytes.as_slice()).unwrap();
-        assert!(started.get());
+        let started = started.into_inner().unwrap();
+        assert!(started >= last_empty_poll.into_inner().unwrap());
+        assert!(started <= before_live_sample.into_inner().unwrap());
         assert_eq!(polls, 3);
         assert_eq!(decoder.read_next_frame().unwrap().unwrap().delay, 1);
         assert!(decoder.read_next_frame().unwrap().is_none());
@@ -238,7 +244,7 @@ mod tests {
                 stop.send(Instant::now())?;
                 Ok(true)
             },
-            || started.set(Some(Instant::now())),
+            |first| started.set(Some(first)),
         )
         .unwrap();
 
@@ -273,7 +279,7 @@ mod tests {
                 stop.send(stopped_at)?;
                 anyhow::bail!("Исходный дисплей отключён");
             },
-            || {},
+            |_| {},
         )
         .unwrap();
         let mut gif = ::gif::Decoder::new(bytes.as_slice()).unwrap();

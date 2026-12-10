@@ -21,18 +21,35 @@ use objc2_screen_capture_kit::{
 use std::sync::mpsc;
 use tiny_skia::Pixmap;
 
-pub(super) fn display_at_cursor() -> Result<u32> {
+fn cursor_location() -> Result<CGPoint> {
     let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
         .ok()
         .context("Cannot locate pointer")?;
-    let point = CGEvent::new(source)
+    CGEvent::new(source)
         .ok()
-        .context("Cannot read pointer")?
-        .location();
+        .context("Cannot read pointer")
+        .map(|event| event.location())
+}
+
+pub(super) fn display_at_cursor() -> Result<u32> {
+    let point = cursor_location()?;
     let (ids, count) = CGDisplay::displays_with_point(point, 1)
         .map_err(|e| anyhow::anyhow!("Display lookup failed ({e})"))?;
     ensure!(count > 0, "No display at pointer");
     Ok(ids[0])
+}
+
+pub(super) fn cursor_on_display(id: u32, width: u32, height: u32) -> Option<crate::model::Point> {
+    let point = cursor_location().ok()?;
+    let bounds = CGDisplay::new(id).bounds();
+    let x = point.x - bounds.origin.x;
+    let y = point.y - bounds.origin.y;
+    ((0.0..bounds.size.width).contains(&x) && (0.0..bounds.size.height).contains(&y)).then(|| {
+        crate::model::Point::new(
+            (x * f64::from(width) / bounds.size.width) as f32,
+            (y * f64::from(height) / bounds.size.height) as f32,
+        )
+    })
 }
 
 pub fn capture() -> Result<Capture> {

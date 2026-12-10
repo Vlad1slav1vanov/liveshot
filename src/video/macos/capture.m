@@ -138,8 +138,8 @@ int64_t ls_host_time(void) { return ticks(CMClockGetTime(CMClockGetHostTimeClock
 
 // Synchronous entry points are called only by the recording worker. The capture
 // queue retains at most one video frame, and the worker owns each drained batch.
-char *ls_capture_open(uint32_t displayID, bool system, bool mic, void **out, uint32_t *width,
-                      uint32_t *height) {
+char *ls_capture_open(uint32_t displayID, bool system, bool mic, bool excludeOwnApplication,
+                      void **out, uint32_t *width, uint32_t *height) {
     @autoreleasepool {
         if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess())
             return message(@"Разрешите Liveshot запись экрана и системного звука в настройках "
@@ -149,7 +149,7 @@ char *ls_capture_open(uint32_t displayID, bool system, bool mic, void **out, uin
         __block NSError *error;
         [SCShareableContent
             getShareableContentExcludingDesktopWindows:NO
-                                   onScreenWindowsOnly:YES
+                                   onScreenWindowsOnly:!excludeOwnApplication
                                      completionHandler:^(SCShareableContent *value, NSError *e) {
                                          content = value;
                                          error = e;
@@ -165,12 +165,30 @@ char *ls_capture_open(uint32_t displayID, bool system, bool mic, void **out, uin
             }
         if (!display)
             return message(error.localizedDescription ?: @"Монитор записи отключён");
-        NSMutableArray *excluded = [NSMutableArray array];
-        for (SCWindow *w in content.windows)
-            if (w.owningApplication.processID == NSProcessInfo.processInfo.processIdentifier &&
-                ([w.title isEqualToString:@"Liveshot · Область"] || [w.title isEqualToString:@"Liveshot"]))
-                [excluded addObject:w];
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:excluded];
+        SCContentFilter *filter;
+        pid_t ownPID = NSProcessInfo.processInfo.processIdentifier;
+        if (excludeOwnApplication) {
+            SCRunningApplication *ownApplication = nil;
+            for (SCRunningApplication *application in content.applications) {
+                if (application.processID == ownPID) {
+                    ownApplication = application;
+                    break;
+                }
+            }
+            if (!ownApplication)
+                return message(@"Не удалось исключить окна Liveshot из записи GIF");
+            // Application filtering also excludes windows shown after capture starts.
+            filter = [[SCContentFilter alloc] initWithDisplay:display
+                                       excludingApplications:@[ownApplication]
+                                            exceptingWindows:@[]];
+        } else {
+            NSMutableArray<SCWindow *> *excluded = [NSMutableArray array];
+            for (SCWindow *w in content.windows)
+                if (w.owningApplication.processID == ownPID &&
+                    ([w.title isEqualToString:@"Liveshot · Область"] || [w.title isEqualToString:@"Liveshot"]))
+                    [excluded addObject:w];
+            filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:excluded];
+        }
         SCStreamConfiguration *config = [SCStreamConfiguration new];
         config.width = lround(filter.contentRect.size.width * filter.pointPixelScale);
         config.height = lround(filter.contentRect.size.height * filter.pointPixelScale);
