@@ -1,9 +1,13 @@
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{TrayIcon, tray};
+#[cfg(target_os = "linux")]
 mod tray_icon;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub(crate) use tray_icon::{TrayIcon, tray};
 #[cfg(windows)]
 pub(crate) use windows::RecordingIndicator;

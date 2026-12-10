@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 use tiny_skia::Pixmap;
 
 pub fn save(dir: &Path, image: &Pixmap) -> Result<PathBuf> {
@@ -84,8 +84,15 @@ fn write_unique(
     extension: &str,
     encode: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<PathBuf> {
-    let mut temp = write_temp(dir, encode)?;
+    publish_unique(
+        write_temp(dir, encode)?.into_temp_path(),
+        dir,
+        stem,
+        extension,
+    )
+}
 
+fn publish_unique(mut temp: TempPath, dir: &Path, stem: &str, extension: &str) -> Result<PathBuf> {
     for number in 0u64.. {
         let name = if number == 0 {
             format!("{stem}.{extension}")
@@ -96,11 +103,39 @@ fn write_unique(
 
         match temp.persist_noclobber(&path) {
             Ok(_) => return Ok(path),
-            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => temp = error.file,
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => temp = error.path,
             Err(error) => return Err(error.error.into()),
         }
     }
     unreachable!()
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+pub(crate) fn save_video<T>(
+    dir: &Path,
+    encode: impl FnOnce(&Path) -> Result<T>,
+) -> Result<(PathBuf, T)> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let stem = format!("Liveshot-{time}");
+    (|| -> Result<_> {
+        // Both system encoders open their own URL. Reserve a private directory on
+        // the destination volume so that nobody else can claim the temporary name.
+        let scratch = tempfile::tempdir_in(dir)?;
+        let path = scratch.path().join("recording.partial");
+        let result = encode(&path)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)?
+            .sync_all()?;
+        let path = publish_unique(TempPath::try_from_path(path)?, dir, &stem, "mp4")?;
+        Ok((path, result))
+    })()
+    .with_context(|| {
+        format!(
+            "Не удалось сохранить запись в {}",
+            dir.join(format!("{stem}.mp4")).display()
+        )
+    })
 }
 
 fn write_temp(
@@ -182,6 +217,28 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         assert_eq!(save_selected(&path, true, &image).unwrap(), path);
         assert_eq!(Pixmap::load_png(&path).unwrap(), image);
+    }
+
+    #[test]
+    fn video_is_only_published_after_the_encoder_finishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let original = path.join("Liveshot-1.mp4");
+        std::fs::write(&original, b"old").unwrap();
+        for error in ["write: disk full", "finalize: disk full"] {
+            let result: Result<(PathBuf, ())> = save_video(path, |temp| {
+                std::fs::write(temp, b"incomplete")?;
+                anyhow::bail!(error)
+            });
+            assert!(format!("{:#}", result.unwrap_err()).contains(path.to_str().unwrap()));
+            assert_eq!(std::fs::read_dir(path).unwrap().count(), 1);
+        }
+        assert!(save_video(&original, |_| Ok(())).is_err());
+        let temp = write_temp(path, |out| Ok(out.write_all(b"finished")?)).unwrap();
+        let saved = publish_unique(temp.into_temp_path(), path, "Liveshot-1", "mp4").unwrap();
+        assert_eq!(saved, path.join("Liveshot-1-1.mp4"));
+        assert_eq!(std::fs::read(original).unwrap(), b"old");
+        assert_eq!(std::fs::read(saved).unwrap(), b"finished");
     }
 
     #[test]

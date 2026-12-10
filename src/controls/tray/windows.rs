@@ -1,10 +1,16 @@
 use super::ITEMS;
 use crate::{app::Event, icons, model::Command};
+use crate::{
+    recording_stage::Stage,
+    settings::{AudioInput, AudioSources},
+    video::Target,
+};
 use anyhow::{Context, Result, ensure};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     io,
     mem::size_of,
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
 };
 use windows_sys::{
@@ -30,6 +36,10 @@ pub(crate) enum RecordingIndicator {
     Saving,
 }
 
+const VIDEO_MENU_ID: u32 = GIF_MENU_ID + 1;
+const MIC_MENU_ID: u32 = GIF_MENU_ID + 2;
+const SYSTEM_MENU_ID: u32 = GIF_MENU_ID + 3;
+
 pub struct TrayIcon {
     window: HWND,
     menu: HMENU,
@@ -37,6 +47,8 @@ pub struct TrayIcon {
     dark_icon: HICON,
     recording_icon: HICON,
     indicator: Cell<RecordingIndicator>,
+    video: Cell<Option<Stage>>,
+    notification_folder: RefCell<Option<PathBuf>>,
     taskbar_created: u32,
     proxy: EventLoopProxy<Event>,
 }
@@ -68,6 +80,8 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<Box<TrayIcon>> {
             dark_icon: null_mut(),
             recording_icon: null_mut(),
             indicator: Cell::new(RecordingIndicator::Idle),
+            video: Cell::new(None),
+            notification_folder: RefCell::default(),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             proxy,
         });
@@ -88,6 +102,24 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<Box<TrayIcon>> {
         ) == 0
         {
             return Err(io::Error::last_os_error()).context("Не удалось добавить команду GIF");
+        }
+
+        for (position, id, label) in [
+            (3, VIDEO_MENU_ID, w!("Записать весь экран")),
+            (4, MIC_MENU_ID, w!("Микрофон")),
+            (5, SYSTEM_MENU_ID, w!("Системный звук")),
+        ] {
+            if InsertMenuW(
+                tray.menu,
+                position,
+                MF_BYPOSITION | MF_STRING,
+                id as usize,
+                label,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error())
+                    .context("Не удалось добавить управление записью");
+            }
         }
 
         tray.light_icon = load_icon(icons::TRAY_LIGHT)?;
@@ -142,6 +174,90 @@ fn system_uses_light_theme() -> bool {
 }
 
 impl TrayIcon {
+    pub fn notify_saved(&self, path: &Path, interrupted: Option<&str>) -> bool {
+        let Some(folder) = path.parent() else {
+            return false;
+        };
+        let mut data = self.data();
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = if interrupted.is_some() {
+            NIIF_WARNING
+        } else {
+            NIIF_INFO
+        };
+        let title = if interrupted.is_some() {
+            "Фрагмент записи сохранён"
+        } else {
+            "Запись сохранена"
+        };
+        for (c, slot) in title.encode_utf16().zip(&mut data.szInfoTitle) {
+            *slot = c;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let text = if let Some(reason) = interrupted {
+            format!("Открыть папку · {name}\n{reason}")
+        } else {
+            format!("Открыть папку · {name}")
+        };
+        for (c, slot) in text
+            .encode_utf16()
+            .take(data.szInfo.len() - 1)
+            .zip(&mut data.szInfo)
+        {
+            *slot = c;
+        }
+        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
+            return false;
+        }
+        self.notification_folder.replace(Some(folder.to_owned()));
+        true
+    }
+
+    pub fn set_audio(&self, audio: AudioSources) {
+        for (id, checked) in [
+            (MIC_MENU_ID, audio.microphone),
+            (SYSTEM_MENU_ID, audio.system),
+        ] {
+            unsafe {
+                CheckMenuItem(
+                    self.menu,
+                    id,
+                    MF_BYCOMMAND | if checked { MF_CHECKED } else { MF_UNCHECKED },
+                );
+            }
+        }
+    }
+
+    pub fn set_video_stage(&self, stage: Option<&Stage>) {
+        self.video.set(stage.copied());
+        let label: Vec<_> = Stage::menu_label(stage).encode_utf16().chain([0]).collect();
+        let flags = if matches!(stage, Some(Stage::Finishing { .. })) {
+            MF_GRAYED
+        } else {
+            MF_ENABLED
+        };
+        unsafe {
+            ModifyMenuW(
+                self.menu,
+                VIDEO_MENU_ID,
+                MF_BYCOMMAND | MF_STRING | flags,
+                VIDEO_MENU_ID as usize,
+                label.as_ptr(),
+            );
+            EnableMenuItem(
+                self.menu,
+                GIF_MENU_ID,
+                MF_BYCOMMAND
+                    | if stage.is_some() {
+                        MF_GRAYED
+                    } else {
+                        MF_ENABLED
+                    },
+            );
+            Shell_NotifyIconW(NIM_MODIFY, &self.data());
+        }
+    }
+
     pub fn set_recording_indicator(&self, indicator: RecordingIndicator) {
         if self.indicator.replace(indicator) == indicator {
             return;
@@ -152,6 +268,16 @@ impl TrayIcon {
             RecordingIndicator::Saving => (w!("Сохранение GIF…"), MF_GRAYED),
         };
         unsafe {
+            EnableMenuItem(
+                self.menu,
+                VIDEO_MENU_ID,
+                MF_BYCOMMAND
+                    | if indicator == RecordingIndicator::Idle {
+                        MF_ENABLED
+                    } else {
+                        MF_GRAYED
+                    },
+            );
             ModifyMenuW(
                 self.menu,
                 GIF_MENU_ID,
@@ -171,7 +297,9 @@ impl TrayIcon {
             uID: 1,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: CLICK,
-            hIcon: if indicator == RecordingIndicator::Recording {
+            hIcon: if indicator == RecordingIndicator::Recording
+                || self.video.get() == Some(Stage::Capturing)
+            {
                 self.recording_icon
             } else if system_uses_light_theme() {
                 self.light_icon
@@ -181,7 +309,7 @@ impl TrayIcon {
             ..Default::default()
         };
         let tooltip = match indicator {
-            RecordingIndicator::Idle => "Liveshot",
+            RecordingIndicator::Idle => Stage::tooltip(self.video.get().as_ref()),
             RecordingIndicator::Recording => "Liveshot · Запись GIF",
             RecordingIndicator::Saving => "Liveshot · Сохранение GIF",
         };
@@ -198,6 +326,8 @@ impl TrayIcon {
                 return;
             }
 
+            let target = Target::at_cursor();
+            let video = self.video.get();
             SetForegroundWindow(self.window);
             let indicator = self.indicator.get();
             let id = TrackPopupMenu(
@@ -211,7 +341,23 @@ impl TrayIcon {
             );
             PostMessageW(self.window, WM_NULL, 0, 0);
 
-            if id == GIF_MENU_ID as i32 {
+            if id == VIDEO_MENU_ID as i32 && self.video.get() == video {
+                let event = if video.is_none() {
+                    Event::VideoMenu(target)
+                } else {
+                    Event::Menu(Command::StopVideo)
+                };
+                let _ = self.proxy.send_event(event);
+            } else if id == MIC_MENU_ID as i32 || id == SYSTEM_MENU_ID as i32 {
+                let input = if id == MIC_MENU_ID as i32 {
+                    AudioInput::Microphone
+                } else {
+                    AudioInput::System
+                };
+                let _ = self
+                    .proxy
+                    .send_event(Event::Menu(Command::ToggleAudio(input)));
+            } else if id == GIF_MENU_ID as i32 {
                 if self.indicator.get() != indicator {
                     return;
                 }
@@ -241,6 +387,12 @@ unsafe extern "system" fn window_proc(
     let tray = unsafe { &*(state as *const TrayIcon) };
     if msg == CLICK {
         match lp as u32 {
+            NIN_BALLOONUSERCLICK => {
+                if let Some(folder) = tray.notification_folder.take() {
+                    let _ = tray.proxy.send_event(Event::OpenVideoFolder(folder));
+                }
+                return 0;
+            }
             WM_LBUTTONUP => {
                 let _ = tray.proxy.send_event(Event::Command(Command::Area));
                 return 0;

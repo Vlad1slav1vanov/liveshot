@@ -4,6 +4,8 @@ mod input;
 #[cfg(windows)]
 mod recording;
 mod shortcuts;
+#[cfg(any(windows, target_os = "macos"))]
+mod video;
 
 pub(crate) use events::Event;
 use shortcuts::ShortcutEdit;
@@ -79,7 +81,9 @@ struct App {
     busy: bool,
     #[cfg(windows)]
     gif: recording::Recording,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
+    video: Option<crate::video::Session>,
+    #[cfg(any(windows, target_os = "macos"))]
     next_recording_id: u64,
 
     pointer: Point,
@@ -115,7 +119,9 @@ impl App {
             busy: false,
             #[cfg(windows)]
             gif: recording::Recording::Idle,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
+            video: None,
+            #[cfg(any(windows, target_os = "macos"))]
             next_recording_id: 0,
             pointer: Point::default(),
             pressed: false,
@@ -201,6 +207,8 @@ impl App {
             let can_bind = self.keys.is_some();
             #[cfg(target_os = "linux")]
             let can_bind = can_bind || self.portal.is_some();
+            #[cfg(any(windows, target_os = "macos"))]
+            ui.set_audio(self.settings.audio);
             ui.present_settings(
                 &path,
                 &self.labels,

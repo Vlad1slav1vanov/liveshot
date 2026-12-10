@@ -3,6 +3,10 @@ use anyhow::Result;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) fn mac_display_at_cursor() -> Result<u32> {
+    macos::display_at_cursor()
+}
 #[cfg(target_os = "linux")]
 pub mod wayland;
 #[cfg(target_os = "windows")]
@@ -42,8 +46,8 @@ pub fn prepare(
     #[cfg(target_os = "windows")]
     {
         let _ = (el, command);
-        let monitor = windows::monitor_at_cursor();
-        move || windows::capture(monitor?).map(Some)
+        let monitor = RecordingDisplay::at_cursor();
+        move || monitor?.capture().map(Some)
     }
     #[cfg(target_os = "linux")]
     {

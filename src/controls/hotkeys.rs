@@ -30,12 +30,36 @@ pub struct NativeKeys {
     keys: [Option<HotKey>; SHORTCUT_COUNT],
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct PressedKeys(std::collections::HashSet<u32>);
+
+#[cfg(target_os = "macos")]
+impl PressedKeys {
+    fn pressed(&mut self, event: GlobalHotKeyEvent) -> bool {
+        match event.state {
+            HotKeyState::Pressed => self.0.insert(event.id),
+            HotKeyState::Released => {
+                self.0.remove(&event.id);
+                false
+            }
+        }
+    }
+}
+
 impl NativeKeys {
     pub fn new(proxy: EventLoopProxy<Event>) -> Result<Self> {
         let manager = GlobalHotKeyManager::new()?;
 
+        #[cfg(target_os = "macos")]
+        let held = std::sync::Mutex::new(PressedKeys::default());
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-            if event.state == HotKeyState::Pressed {
+            #[cfg(target_os = "macos")]
+            let pressed = held.lock().is_ok_and(|mut held| held.pressed(event));
+            // The Windows backend registers MOD_NOREPEAT with RegisterHotKey.
+            #[cfg(not(target_os = "macos"))]
+            let pressed = event.state == HotKeyState::Pressed;
+            if pressed {
                 let _ = proxy.send_event(Event::Hotkey(event.id));
             }
         }));
@@ -154,6 +178,23 @@ mod tests {
     use crate::settings::Settings;
     use std::{cell::RefCell, collections::HashSet};
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn holding_the_recording_shortcut_dispatches_once_until_release() {
+        let mut keys = PressedKeys::default();
+        let press = GlobalHotKeyEvent {
+            id: 8,
+            state: HotKeyState::Pressed,
+        };
+        assert!(keys.pressed(press));
+        assert!(!keys.pressed(press));
+        assert!(!keys.pressed(GlobalHotKeyEvent {
+            state: HotKeyState::Released,
+            ..press
+        }));
+        assert!(keys.pressed(press));
+    }
+
     #[derive(Default)]
     struct Registrations(RefCell<HashSet<HotKey>>);
 
@@ -256,6 +297,28 @@ mod tests {
             Some(BindingConflict::Command)
         ));
         assert_eq!(shortcut_label(settings.gif.parse().unwrap()), "Ctrl+Alt+G");
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "macos"))]
+    fn existing_assignment_has_priority_over_the_video_default() {
+        let mut settings = Settings::default();
+        settings.area.clone_from(&settings.video);
+        let registry = Registrations::default();
+        let mut keys = [None; SHORTCUT_COUNT];
+        for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+            let result = registry.bind(&mut keys, index, shortcut.binding(&settings), || Ok(()));
+            if shortcut.command() == Command::Video {
+                assert!(matches!(
+                    result.unwrap_err().downcast_ref(),
+                    Some(BindingConflict::Command)
+                ));
+                assert!(keys[index].is_none());
+            } else {
+                result.unwrap();
+            }
+        }
+        assert_eq!(keys[0], Some(settings.video.parse().unwrap()));
     }
 
     #[test]

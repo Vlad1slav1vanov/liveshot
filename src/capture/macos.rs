@@ -21,12 +21,7 @@ use objc2_screen_capture_kit::{
 use std::sync::mpsc;
 use tiny_skia::Pixmap;
 
-pub fn capture() -> Result<Capture> {
-    ensure!(
-        objc2::available!(macos = 14.0),
-        "Liveshot requires macOS 14 or later"
-    );
-
+pub(super) fn display_at_cursor() -> Result<u32> {
     let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
         .ok()
         .context("Cannot locate pointer")?;
@@ -37,7 +32,16 @@ pub fn capture() -> Result<Capture> {
     let (ids, count) = CGDisplay::displays_with_point(point, 1)
         .map_err(|e| anyhow::anyhow!("Display lookup failed ({e})"))?;
     ensure!(count > 0, "No display at pointer");
-    let id = ids[0];
+    Ok(ids[0])
+}
+
+pub fn capture() -> Result<Capture> {
+    ensure!(
+        objc2::available!(macos = 14.0),
+        "Liveshot requires macOS 14 or later"
+    );
+
+    let id = display_at_cursor()?;
     ensure!(
         ScreenCaptureAccess.preflight() || ScreenCaptureAccess.request(),
         "Allow Liveshot in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen Liveshot."

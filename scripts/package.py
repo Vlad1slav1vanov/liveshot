@@ -65,6 +65,8 @@ def main():
                                    CFBundleIdentifier="io.github.Vlad1slav1vanov.Liveshot",
                                    CFBundleIconFile="liveshot.icns",
                                    CFBundleVersion=package["version"],
+                                   NSMicrophoneUsageDescription="Liveshot использует микрофон, когда он выбран для записи экрана.",
+                                   NSScreenCaptureUsageDescription="Liveshot записывает выбранный экран или область по вашей команде.",
                                    CFBundleShortVersionString=package["version"],
                                    LSMinimumSystemVersion="14.0", LSUIElement=True), stream)
             subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True)

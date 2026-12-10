@@ -26,7 +26,7 @@ pub struct RecordingDisplay {
 }
 
 impl RecordingDisplay {
-    pub(in crate::capture) fn at_cursor() -> Result<Self> {
+    pub(crate) fn at_cursor() -> Result<Self> {
         let handle = monitor_handle_at_cursor()?;
         let info = monitor_info(handle)?;
         Ok(Self {
@@ -36,11 +36,16 @@ impl RecordingDisplay {
         })
     }
 
+    pub(crate) fn identity(&self) -> (usize, [u16; 32], [i32; 4]) {
+        (self.handle, self.device, edges(self.bounds))
+    }
+
     pub(in crate::capture) fn capture(&self) -> Result<Capture> {
         self.validate()?;
-        let frame = super::capture(self.bounds);
+        let mut frame = super::capture(self.bounds)?;
+        frame.display = Some(crate::model::Display::Windows(self.clone()));
         self.validate()?;
-        frame
+        Ok(frame)
     }
 
     pub fn region(&self, selection: IntRect) -> Result<RecordingRegion> {
@@ -74,10 +79,10 @@ impl RecordingDisplay {
     }
 
     fn validate_with(&self, read: impl FnOnce(HMONITOR) -> Result<MONITORINFOEXW>) -> Result<()> {
-        let info = read(self.handle as HMONITOR).context("Монитор записи GIF недоступен")?;
+        let info = read(self.handle as HMONITOR).context("Монитор записи недоступен")?;
         ensure!(
             self.device == info.szDevice && edges(self.bounds) == edges(info.monitorInfo.rcMonitor),
-            "Монитор записи GIF отключён или изменились его границы"
+            "Монитор записи отключён или изменились его границы"
         );
         Ok(())
     }
@@ -286,7 +291,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             format!("{missing:#}"),
-            "Монитор записи GIF недоступен: Отсоединение монитора"
+            "Монитор записи недоступен: Отсоединение монитора"
         );
 
         let monitor_info = MONITORINFO {
@@ -311,7 +316,7 @@ mod tests {
                 })
             })
             .unwrap_err();
-        assert!(replaced.to_string().contains("Монитор записи GIF отключён"));
+        assert!(replaced.to_string().contains("Монитор записи отключён"));
     }
 
     #[test]

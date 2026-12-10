@@ -34,18 +34,6 @@ fn monitor_handle_at_cursor() -> Result<HMONITOR> {
     }
 }
 
-pub(super) fn monitor_at_cursor() -> Result<RECT> {
-    let monitor = monitor_handle_at_cursor()?;
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
-        return Err(io::Error::last_os_error()).context("Не удалось получить границы монитора");
-    }
-    Ok(info.rcMonitor)
-}
-
 pub(super) fn capture(rect: RECT) -> Result<Capture> {
     let screen = ScreenDc::new()?;
     copy_rect(screen.0, rect)

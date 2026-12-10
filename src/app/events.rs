@@ -25,6 +25,14 @@ pub(crate) enum Event {
     GifStarted(u64),
     #[cfg(windows)]
     GifFinished(u64, Result<PathBuf>),
+    #[cfg(any(windows, target_os = "macos"))]
+    VideoMenu(Result<crate::video::Target>),
+    #[cfg(any(windows, target_os = "macos"))]
+    VideoStarted(u64),
+    #[cfg(windows)]
+    OpenVideoFolder(PathBuf),
+    #[cfg(any(windows, target_os = "macos"))]
+    VideoFinished(u64, Result<crate::video::Saved>),
     EditorFonts(WindowId, Box<Fonts>, Option<(u64, u64)>),
     Saved(Result<PathBuf>),
     #[cfg(target_os = "linux")]
@@ -49,6 +57,10 @@ impl ApplicationHandler<Event> for App {
             Err(e) => eprintln!("Tray: {e:#}"),
         }
 
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(tray) = &self.tray {
+            tray.set_audio(self.settings.audio);
+        }
         self.initialize_shortcuts();
 
         let shortcut_errors = self.binding_errors.iter().any(Option::is_some);
@@ -75,6 +87,14 @@ impl ApplicationHandler<Event> for App {
             Event::GifStarted(id) => self.gif_started(id),
             #[cfg(windows)]
             Event::GifFinished(id, result) => self.gif_finished(el, id, result),
+            #[cfg(any(windows, target_os = "macos"))]
+            Event::VideoMenu(target) => self.video_menu(el, target),
+            #[cfg(any(windows, target_os = "macos"))]
+            Event::VideoStarted(id) => self.video_started(id),
+            #[cfg(windows)]
+            Event::OpenVideoFolder(folder) => self.open_video_folder(el, &folder),
+            #[cfg(any(windows, target_os = "macos"))]
+            Event::VideoFinished(id, result) => self.video_finished(el, id, result),
             Event::EditorFonts(window, fonts, timing) => {
                 if let Some(ui) = &mut self.ui
                     && ui.window.id() == window

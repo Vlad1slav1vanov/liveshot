@@ -12,6 +12,45 @@ pub struct Settings {
     pub full: String,
     #[cfg(windows)]
     pub gif: String,
+    #[cfg(any(windows, target_os = "macos", test))]
+    pub video: String,
+    #[cfg(any(windows, target_os = "macos", test))]
+    pub audio: AudioSources,
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioSources {
+    pub microphone: bool,
+    pub system: bool,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioInput {
+    Microphone,
+    System,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl AudioSources {
+    pub fn enabled(self, input: AudioInput) -> bool {
+        match input {
+            AudioInput::Microphone => self.microphone,
+            AudioInput::System => self.system,
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+impl Default for AudioSources {
+    fn default() -> Self {
+        Self {
+            microphone: false,
+            system: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -20,14 +59,18 @@ pub(crate) enum Shortcut {
     Full,
     #[cfg(windows)]
     Gif,
+    #[cfg(any(windows, target_os = "macos"))]
+    Video,
 }
 
-// Register the existing screenshot assignments before the new GIF default.
+// Register existing assignments first when migrating an older profile.
 pub(crate) const SHORTCUTS: &[Shortcut] = &[
     Shortcut::Area,
     Shortcut::Full,
     #[cfg(windows)]
     Shortcut::Gif,
+    #[cfg(any(windows, target_os = "macos"))]
+    Shortcut::Video,
 ];
 pub(crate) const SHORTCUT_COUNT: usize = SHORTCUTS.len();
 
@@ -38,6 +81,8 @@ impl Shortcut {
             Self::Full => Command::Full,
             #[cfg(windows)]
             Self::Gif => Command::Gif,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Video => Command::Video,
         }
     }
 
@@ -47,6 +92,8 @@ impl Shortcut {
             Self::Full => "Весь экран",
             #[cfg(windows)]
             Self::Gif => "Запись GIF",
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Video => "Запись экрана",
         }
     }
 
@@ -56,6 +103,8 @@ impl Shortcut {
             Self::Full => &settings.full,
             #[cfg(windows)]
             Self::Gif => &settings.gif,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Video => &settings.video,
         }
     }
 
@@ -65,6 +114,8 @@ impl Shortcut {
             Self::Full => &mut settings.full,
             #[cfg(windows)]
             Self::Gif => &mut settings.gif,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Video => &mut settings.video,
         };
         *binding = value;
     }
@@ -84,11 +135,29 @@ impl Default for Settings {
             full: format!("{modifier}+KeyF"),
             #[cfg(windows)]
             gif: "Control+Alt+KeyG".into(),
+            #[cfg(any(windows, target_os = "macos", test))]
+            video: format!("{modifier}+KeyR"),
+            #[cfg(any(windows, target_os = "macos", test))]
+            audio: AudioSources::default(),
         }
     }
 }
 
 impl Settings {
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn toggle_audio(&mut self, input: AudioInput, path: &Path) -> Result<()> {
+        let mut next = self.clone();
+        let value = match input {
+            AudioInput::Microphone => &mut next.audio.microphone,
+            AudioInput::System => &mut next.audio.system,
+        };
+        *value = !*value;
+        next.write(path)
+            .with_context(|| format!("Не удалось сохранить выбор звука в {}", path.display()))?;
+        *self = next;
+        Ok(())
+    }
+
     pub fn location() -> Result<PathBuf> {
         Ok(dirs::config_dir()
             .context("User settings folder is unavailable")?
@@ -130,5 +199,69 @@ impl Settings {
             Self::default_folder().context("Выберите папку для снимков в настройках Liveshot")?;
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         Ok(dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_profile_and_each_recording_mix_survive_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(
+            &file,
+            r#"{"directory":"C:/Clips","area":"Ctrl+Alt+F8","full":"Ctrl+Alt+F9"}"#,
+        )
+        .unwrap();
+        let mut settings = Settings::load(&file).unwrap();
+        assert_eq!(settings.directory.as_deref(), Some(Path::new("C:/Clips")));
+        assert_eq!(
+            (&*settings.area, &*settings.full),
+            ("Ctrl+Alt+F8", "Ctrl+Alt+F9")
+        );
+        assert_eq!(
+            settings.video,
+            if cfg!(target_os = "macos") {
+                "Command+Shift+KeyR"
+            } else {
+                "Control+Alt+KeyR"
+            }
+        );
+        assert_eq!(
+            settings.audio,
+            AudioSources {
+                microphone: false,
+                system: true
+            }
+        );
+
+        for microphone in [false, true] {
+            for system in [false, true] {
+                settings.audio = AudioSources { microphone, system };
+                settings.write(&file).unwrap();
+                assert_eq!(Settings::load(&file).unwrap().audio, settings.audio);
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn failed_audio_preference_write_restores_both_sources_and_running_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut profile = Settings::default();
+        let running = profile.audio;
+        profile.toggle_audio(AudioInput::Microphone, &path).unwrap();
+        assert!(Settings::load(&path).unwrap().audio.microphone);
+        assert!(
+            profile
+                .toggle_audio(AudioInput::System, dir.path())
+                .is_err()
+        );
+        assert_eq!(profile.audio, Settings::load(&path).unwrap().audio);
+        assert!(profile.audio.system && profile.audio.microphone);
+        assert_eq!(running, AudioSources::default());
     }
 }

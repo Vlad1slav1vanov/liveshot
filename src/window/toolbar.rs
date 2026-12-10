@@ -18,6 +18,8 @@ const OUTPUTS: &[Action] = &[
     #[cfg(windows)]
     Action::Copy,
     Action::Save,
+    #[cfg(any(windows, target_os = "macos"))]
+    Action::RecordVideo,
     Action::Close,
 ];
 const BUTTON_COUNT: usize = TOOLS.len() + OUTPUTS.len();
@@ -326,6 +328,48 @@ pub(crate) fn tool_center(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn recording_at_each_screen_corner_accepts_click_enter_and_space() {
+        use crate::model::{Capture, Point};
+        use crate::window::controls::{Interaction, Press, editor_key, target_at};
+        use winit::keyboard::NamedKey;
+
+        let editor = Editor::new(Capture {
+            pixels: Pixmap::new(600, 400).unwrap(),
+            display: None,
+            selected: true,
+        });
+        for (x, y) in [(0., 0.), (1320., 0.), (0., 680.), (1320., 680.)] {
+            let selection = Rect::from_xywh(x, y, 600., 400.);
+            let bar = Toolbar::layout(&editor, selection, 1920., 1080., 1.5);
+            let targets: Vec<_> = bar.targets().collect();
+            let button = targets
+                .iter()
+                .find(|t| t.action == Action::RecordVideo)
+                .unwrap();
+            let r = button.bounds;
+            assert!(r.left() >= 0. && r.top() >= 0. && r.right() <= 1920. && r.bottom() <= 1080.);
+            let point = Point::new(r.x() + r.width() / 2., r.y() + r.height() / 2.);
+            let mut state = Interaction::default();
+            let hit = target_at(&targets, point).unwrap();
+            assert!(matches!(state.press(Some(hit)), Press::Control));
+            assert_eq!(state.release(Some(hit.action)), Some(Action::RecordVideo));
+            state.keyboard_focus(Some(Action::Save));
+            editor_key(&targets, &mut state, NamedKey::ArrowRight, false, false);
+            for key in [NamedKey::Enter, NamedKey::Space] {
+                assert_eq!(
+                    editor_key(&targets, &mut state, key, false, false),
+                    (true, Some(Action::RecordVideo))
+                );
+                assert_eq!(
+                    editor_key(&targets, &mut state, key, false, true),
+                    (true, None)
+                );
+            }
+        }
+    }
 
     #[test]
     fn embedded_masks_render_each_requested_size() {

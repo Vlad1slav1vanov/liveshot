@@ -3,6 +3,31 @@ use std::{env, error::Error, fs, io, path::PathBuf};
 use resvg::{tiny_skia, usvg};
 
 fn main() -> Result<(), Box<dyn Error>> {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let files = [
+            "src/video/macos/capture.m",
+            "src/video/macos/writer.m",
+            "src/controls/tray/notice.m",
+        ];
+        for file in files {
+            println!("cargo:rerun-if-changed={file}");
+        }
+        cc::Build::new()
+            .files(files)
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .flag("-mmacosx-version-min=14.0")
+            .compile("liveshot_video");
+        for framework in [
+            "AVFoundation",
+            "AVFAudio",
+            "CoreMedia",
+            "CoreVideo",
+            "ScreenCaptureKit",
+        ] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+    }
     prepare_toolbar_icons()?;
 
     for file in [

@@ -39,6 +39,8 @@ impl SettingsPage {
 pub(super) struct SettingsView {
     page: SettingsPage,
     first_path_line: usize,
+    #[cfg(any(windows, target_os = "macos"))]
+    audio: crate::settings::AudioSources,
 }
 
 #[derive(Clone, Copy)]
@@ -134,6 +136,19 @@ fn buttons<'a>(
                 Style::Secondary,
                 true,
             );
+            #[cfg(any(windows, target_os = "macos"))]
+            for (x, label, input) in [
+                (MARGIN, "Микрофон", crate::settings::AudioInput::Microphone),
+                (189., "Системный звук", crate::settings::AudioInput::System),
+            ] {
+                add(
+                    [x, 339., 165., 34.],
+                    label,
+                    Action::Command(Command::ToggleAudio(input)),
+                    Style::Secondary,
+                    true,
+                );
+            }
         }
         SettingsPage::Shortcuts => {
             for (index, key) in keys.iter().enumerate() {
@@ -190,6 +205,11 @@ fn wrap(text: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -> Vec<&st
 }
 
 impl WindowUi {
+    #[cfg(any(windows, target_os = "macos"))]
+    pub fn set_audio(&mut self, audio: crate::settings::AudioSources) {
+        self.settings_view.audio = audio;
+    }
+
     pub fn present_settings(
         &mut self,
         path: &str,
@@ -370,6 +390,21 @@ impl WindowUi {
                 ),
                 rgb(ACCENT),
             );
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Action::Command(Command::ToggleAudio(input)) = action
+            && let Some(box_rect) = Rect::from_xywh(
+                bounds.left() + 8. * scale,
+                bounds.top() + 10. * scale,
+                14. * scale,
+                14. * scale,
+            )
+        {
+            self.fill(Some(box_rect), rgb(MUTED));
+            self.fill(box_rect.inset(scale, scale), rgb([255; 3]));
+            if self.settings_view.audio.enabled(input) {
+                self.fill(box_rect.inset(3. * scale, 3. * scale), rgb(ACCENT));
+            }
         }
         let size = 14. * scale;
         let text_width = self.fonts.width(button.label, size);

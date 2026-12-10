@@ -16,6 +16,10 @@ use winit::event_loop::ActiveEventLoop;
 
 impl App {
     pub(super) fn command(&mut self, el: &ActiveEventLoop, cmd: Command, from_menu: bool) {
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.handle_video_command(el, cmd, from_menu) {
+            return;
+        }
         #[cfg(windows)]
         if self.handle_recording_command(cmd, from_menu) {
             return;
@@ -41,6 +45,12 @@ impl App {
         #[cfg(windows)]
         if cmd == Command::Gif {
             self.select_gif(el, from_menu);
+            return;
+        }
+
+        #[cfg(any(windows, target_os = "macos"))]
+        if cmd == Command::Video {
+            self.video_menu(el, crate::video::Target::at_cursor());
             return;
         }
 
@@ -193,6 +203,17 @@ impl App {
                             self.notice(el, format!("Не удалось скопировать снимок. {error:#}"))
                         }
                     }
+                }
+            }
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::RecordVideo => {
+                if let Some(editor) = &self.editor
+                    && !self.pressed
+                    && editor.selection_confirmed()
+                    && let Some(rect) = editor.rect
+                {
+                    let target = crate::video::Target::region(&editor.frame, rect)?;
+                    self.start_video(target)?;
                 }
             }
             Action::Close => self.close(),

@@ -14,43 +14,7 @@ pub(crate) use windows::Session;
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(100);
 
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) enum Stage {
-    #[default]
-    Starting,
-    Capturing,
-    Finishing {
-        exit_requested: bool,
-    },
-}
-
-impl Stage {
-    pub fn started(&mut self) {
-        if *self == Self::Starting {
-            *self = Self::Capturing;
-        }
-    }
-
-    pub fn stop(&mut self, quit: bool) -> bool {
-        if let Self::Finishing { exit_requested } = self {
-            *exit_requested |= quit;
-            return false;
-        }
-        *self = Self::Finishing {
-            exit_requested: quit,
-        };
-        true
-    }
-
-    pub fn exit_requested(&self) -> bool {
-        matches!(
-            self,
-            Self::Finishing {
-                exit_requested: true
-            }
-        )
-    }
-}
+pub(crate) use crate::recording_stage::Stage;
 
 fn write_frames(
     output: &mut dyn Write,

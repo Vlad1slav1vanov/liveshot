@@ -9,6 +9,12 @@ pub enum Command {
     Gif,
     #[cfg(windows)]
     StopGif,
+    #[cfg(any(windows, target_os = "macos"))]
+    Video,
+    #[cfg(any(windows, target_os = "macos"))]
+    StopVideo,
+    #[cfg(any(windows, target_os = "macos"))]
+    ToggleAudio(crate::settings::AudioInput),
     Settings,
     Quit,
 }
@@ -25,6 +31,8 @@ impl Command {
 }
 
 pub enum Display {
+    #[cfg(windows)]
+    Windows(crate::capture::RecordingDisplay),
     #[cfg(not(target_os = "macos"))]
     Origin(i32, i32),
     #[cfg(target_os = "macos")]

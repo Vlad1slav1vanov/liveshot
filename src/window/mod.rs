@@ -40,6 +40,8 @@ pub enum Action {
     Save,
     #[cfg(windows)]
     StartRecording,
+    #[cfg(any(windows, target_os = "macos"))]
+    RecordVideo,
     Close,
     TextField,
     PanelBackground,
@@ -84,15 +86,22 @@ pub(crate) fn capture_attributes(
     frame: &crate::model::Capture,
 ) -> Result<winit::window::WindowAttributes> {
     use winit::dpi::{PhysicalPosition, PhysicalSize};
-    let crate::model::Display::Origin(x, y) = frame
+    let (x, y) = match frame
         .display
         .as_ref()
-        .context("Не удалось определить положение дисплея")?;
+        .context("Не удалось определить положение дисплея")?
+    {
+        crate::model::Display::Windows(display) => {
+            let (_, _, [x, y, _, _]) = display.identity();
+            (x, y)
+        }
+        crate::model::Display::Origin(x, y) => (*x, *y),
+    };
 
     // Fullscreen placement can move the overlay to the primary display.
     // Use the physical bounds of the GDI source, including negative origins.
     Ok(attrs
-        .with_position(PhysicalPosition::new(*x, *y))
+        .with_position(PhysicalPosition::new(x, y))
         .with_inner_size(PhysicalSize::new(
             frame.pixels.width(),
             frame.pixels.height(),
@@ -109,8 +118,22 @@ impl WindowUi {
     pub fn new(el: &ActiveEventLoop, editor: Option<&Editor>) -> Result<Self> {
         let mut attrs = Window::default_attributes()
             .with_title("Liveshot · Настройки")
-            .with_inner_size(LogicalSize::new(560., 400.))
-            .with_min_inner_size(LogicalSize::new(520., 380.));
+            .with_inner_size(LogicalSize::new(
+                560.,
+                if cfg!(any(windows, target_os = "macos")) {
+                    460.
+                } else {
+                    400.
+                },
+            ))
+            .with_min_inner_size(LogicalSize::new(
+                520.,
+                if cfg!(any(windows, target_os = "macos")) {
+                    440.
+                } else {
+                    380.
+                },
+            ));
 
         if let Some(editor) = editor {
             attrs = Window::default_attributes()
@@ -140,9 +163,25 @@ impl WindowUi {
                             }
                         })
                     });
-                    attrs = attrs
-                        .with_decorations(false)
-                        .with_fullscreen(Some(winit::window::Fullscreen::Borderless(target)));
+                    #[cfg(target_os = "linux")]
+                    {
+                        attrs = attrs
+                            .with_decorations(false)
+                            .with_fullscreen(Some(winit::window::Fullscreen::Borderless(target)));
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        let monitor = target
+                            .ok_or_else(|| anyhow::anyhow!("Монитор выделения недоступен"))?;
+                        // AppKit places new windows in global points even when the
+                        // current screen and the capture screen have different scales.
+                        let scale = monitor.scale_factor();
+                        attrs = attrs
+                            .with_decorations(false)
+                            .with_resizable(false)
+                            .with_position(monitor.position().to_logical::<f64>(scale))
+                            .with_inner_size(monitor.size().to_logical::<f64>(scale));
+                    }
                 }
             }
         }
@@ -173,6 +212,13 @@ impl WindowUi {
         let trace = editor.and_then(|_| interaction_trace::Trace::from_env());
         let window = el.create_window(attrs)?;
         let mut ui = Self::from_window(window)?;
+        #[cfg(target_os = "macos")]
+        if editor.is_some_and(|editor| !editor.frame.selected) {
+            // Cover the source display in its current Space so recording can start
+            // on the same desktop immediately after the editor disappears.
+            use winit::platform::macos::WindowExtMacOS;
+            ui.window.set_simple_fullscreen(true);
+        }
         if editor.is_some() {
             ui.set_cursor(CursorIcon::Crosshair);
         }
@@ -266,5 +312,13 @@ impl WindowUi {
 
     fn scale(&self) -> f32 {
         self.window.scale_factor() as f32
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for WindowUi {
+    fn drop(&mut self) {
+        use winit::platform::macos::WindowExtMacOS;
+        self.window.set_simple_fullscreen(false);
     }
 }

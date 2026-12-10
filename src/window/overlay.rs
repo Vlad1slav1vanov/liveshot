@@ -640,6 +640,17 @@ fn paint_toolbar_button(
         );
     } else {
         match button.target.action {
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::RecordVideo => {
+                if let Some(dot) = Rect::from_xywh(
+                    center.x - 7. * scale,
+                    center.y - 7. * scale,
+                    14. * scale,
+                    14. * scale,
+                ) {
+                    patch.rounded_rect(dot, 7. * scale, rgb([242, 82, 82]));
+                }
+            }
             Action::Edit(crate::editor::EditAction::Color) => {
                 if let Some(sample) = Rect::from_xywh(
                     center.x - 7. * scale,
@@ -698,6 +709,8 @@ impl Tooltip {
             Action::Edit(Edit::Undo) => "Отменить · Ctrl+Z",
             #[cfg(windows)]
             Action::Copy => "Копировать",
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::RecordVideo => "Записать",
             Action::Save if cfg!(target_os = "macos") => "Сохранить · ⌘S",
             Action::Save => "Сохранить · Ctrl+S",
             Action::Close => "Закрыть · Esc",

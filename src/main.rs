@@ -16,8 +16,12 @@ mod model;
 mod portals;
 #[cfg(any(windows, test))]
 mod recording;
+#[cfg(any(windows, target_os = "macos", test))]
+mod recording_stage;
 mod settings;
 mod storage;
+#[cfg(any(windows, target_os = "macos"))]
+mod video;
 mod window;
 
 use anyhow::{Result, bail};
