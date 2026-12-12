@@ -43,6 +43,8 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential ca-certificates curl python-is-python3 git pkg-config python3 binutils fontconfig fonts-dejavu-core libxkbcommon-dev libx11-dev libwayland-dev
+          # The runner mounts its checkout into the container under a different UID.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
