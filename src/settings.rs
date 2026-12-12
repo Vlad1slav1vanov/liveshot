@@ -4,13 +4,73 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShotAction {
+    Edit,
+    Copy,
+    Save,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn dark(self, system: Option<winit::window::Theme>) -> bool {
+        self == Self::Dark || self == Self::System && system == Some(winit::window::Theme::Dark)
+    }
+}
+
+// Read each new preference in isolation. A newer build may have introduced
+// another action or theme and the rest of that profile is still usable.
+fn area_action<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ShotAction, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or(ShotAction::Edit))
+}
+fn full_action<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ShotAction, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or(ShotAction::Save))
+}
+fn theme<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Theme, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}
+fn countdown<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)?.as_u64() {
+        Some(n @ (3 | 5)) => n as u8,
+        _ => 0,
+    })
+}
+fn enabled<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or(true))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub directory: Option<PathBuf>,
+    #[serde(deserialize_with = "area_action")]
+    pub area_action: ShotAction,
+    #[serde(deserialize_with = "full_action")]
+    pub full_action: ShotAction,
+    #[serde(deserialize_with = "theme")]
+    pub theme: Theme,
+    #[serde(deserialize_with = "enabled")]
+    pub notifications: bool,
+    #[serde(deserialize_with = "countdown")]
+    pub countdown: u8,
+    #[serde(deserialize_with = "enabled")]
+    pub show_cursor: bool,
+    #[serde(deserialize_with = "enabled")]
+    pub show_timer: bool,
+    #[serde(deserialize_with = "enabled")]
+    pub show_border: bool,
     pub area: String,
     pub full: String,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub gif: String,
     #[cfg(windows)]
     pub picker: String,
@@ -55,11 +115,11 @@ impl Default for AudioSources {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Shortcut {
     Area,
     Full,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Gif,
     #[cfg(any(windows, target_os = "macos"))]
     Video,
@@ -77,6 +137,8 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     Shortcut::Video,
     #[cfg(windows)]
     Shortcut::Picker,
+    #[cfg(target_os = "macos")]
+    Shortcut::Gif,
 ];
 pub(crate) const SHORTCUT_COUNT: usize = SHORTCUTS.len();
 
@@ -85,7 +147,7 @@ impl Shortcut {
         match self {
             Self::Area => Command::Area,
             Self::Full => Command::Full,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Gif => Command::Gif,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Video => Command::Video,
@@ -96,12 +158,12 @@ impl Shortcut {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Area => "Область",
-            Self::Full => "Весь экран",
-            #[cfg(windows)]
+            Self::Area => "Снять область",
+            Self::Full => "Снять весь экран",
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Gif => "Запись GIF",
             #[cfg(any(windows, target_os = "macos"))]
-            Self::Video => "Запись экрана",
+            Self::Video => "Запись видео",
             #[cfg(windows)]
             Self::Picker => "Пипетка",
         }
@@ -111,7 +173,7 @@ impl Shortcut {
         match self {
             Self::Area => &settings.area,
             Self::Full => &settings.full,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Gif => &settings.gif,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Video => &settings.video,
@@ -124,7 +186,7 @@ impl Shortcut {
         let binding = match self {
             Self::Area => &mut settings.area,
             Self::Full => &mut settings.full,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Gif => &mut settings.gif,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Video => &mut settings.video,
@@ -145,10 +207,18 @@ impl Default for Settings {
 
         Self {
             directory: None,
+            area_action: ShotAction::Edit,
+            full_action: ShotAction::Save,
+            theme: Theme::System,
+            notifications: true,
+            countdown: 0,
+            show_cursor: true,
+            show_timer: true,
+            show_border: true,
             area: format!("{modifier}+KeyA"),
             full: format!("{modifier}+KeyF"),
-            #[cfg(windows)]
-            gif: "Control+Alt+KeyG".into(),
+            #[cfg(any(windows, target_os = "macos"))]
+            gif: format!("{modifier}+KeyG"),
             #[cfg(windows)]
             picker: "Control+Alt+KeyC".into(),
             #[cfg(any(windows, target_os = "macos", test))]
@@ -160,18 +230,24 @@ impl Default for Settings {
 }
 
 impl Settings {
-    #[cfg(any(windows, target_os = "macos"))]
-    pub(crate) fn toggle_audio(&mut self, input: AudioInput, path: &Path) -> Result<()> {
+    pub(crate) fn update(&mut self, path: &Path, change: impl FnOnce(&mut Self)) -> Result<()> {
         let mut next = self.clone();
-        let value = match input {
-            AudioInput::Microphone => &mut next.audio.microphone,
-            AudioInput::System => &mut next.audio.system,
-        };
-        *value = !*value;
+        change(&mut next);
         next.write(path)
-            .with_context(|| format!("Не удалось сохранить выбор звука в {}", path.display()))?;
+            .with_context(|| format!("Не удалось сохранить настройки в {}", path.display()))?;
         *self = next;
         Ok(())
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn toggle_audio(&mut self, input: AudioInput, path: &Path) -> Result<()> {
+        self.update(path, |next| {
+            let value = match input {
+                AudioInput::Microphone => &mut next.audio.microphone,
+                AudioInput::System => &mut next.audio.system,
+            };
+            *value = !*value;
+        })
     }
 
     pub fn location() -> Result<PathBuf> {
@@ -212,7 +288,7 @@ impl Settings {
         }
 
         let dir =
-            Self::default_folder().context("Выберите папку для снимков в настройках Liveshot")?;
+            Self::default_folder().context("Выберите папку сохранения в настройках Liveshot")?;
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         Ok(dir)
     }
@@ -221,6 +297,60 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_preferences_are_independent_and_applied_only_after_persistence() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let defaults = Settings::load(&file).unwrap();
+        assert_eq!(defaults.area_action, ShotAction::Edit);
+        assert_eq!(defaults.full_action, ShotAction::Save);
+        assert_eq!(defaults.countdown, 0);
+        assert_eq!(defaults.theme, Theme::System);
+        assert!(
+            defaults.notifications
+                && defaults.show_timer
+                && defaults.show_border
+                && defaults.show_cursor
+        );
+        for area in ["Command+Shift+KeyK", "Ctrl+Alt+F9"] {
+            let old = serde_json::json!({
+                "area": area, "directory":"Снимки и видео",
+                "audio":{"system":false, "microphone":true},
+                "area_action":"send","full_action":"copy","theme":"custom",
+                "notifications":false, "countdown":10, "show_timer":"maybe"
+            });
+            std::fs::write(&file, old.to_string()).unwrap();
+            let mut profile = Settings::load(&file).unwrap();
+            assert_eq!(profile.area, area);
+            assert_eq!(
+                profile.directory.as_deref(),
+                Some(Path::new("Снимки и видео"))
+            );
+            assert!(!profile.audio.system && profile.audio.microphone);
+            assert_eq!(profile.area_action, ShotAction::Edit);
+            assert_eq!(profile.full_action, ShotAction::Copy);
+            assert!(!profile.notifications && profile.show_timer);
+            assert_eq!(profile.theme, Theme::System);
+            assert_eq!(profile.countdown, 0);
+            profile
+                .update(&file, |next| {
+                    next.area_action = ShotAction::Save;
+                    next.theme = Theme::Dark;
+                    next.countdown = 5;
+                    next.show_cursor = false;
+                    next.show_border = false;
+                })
+                .unwrap();
+            assert!(
+                profile
+                    .update(dir.path(), |next| next.theme = Theme::Light)
+                    .is_err()
+            );
+            assert_eq!(profile.theme, Theme::Dark);
+            assert_eq!(profile, Settings::load(&file).unwrap());
+        }
+    }
 
     #[test]
     fn legacy_profile_and_each_recording_mix_survive_reload() {

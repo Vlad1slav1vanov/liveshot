@@ -1,7 +1,7 @@
+mod buttons;
 mod field;
 mod palette;
-#[cfg(any(windows, target_os = "macos"))]
-mod recording;
+use buttons::{ink, paint_panel, paint_toolbar_button, panel_bounds};
 
 use super::{
     Action, WindowUi,
@@ -9,11 +9,11 @@ use super::{
     controls::{Group, Interaction, Target, target_at},
     damage::{Damage, pixel_bounds, union},
     surface::FrameUpdate,
-    toolbar::{Toolbar, ToolbarIcons},
+    toolbar::{Toolbar, ToolbarIcons, place},
     widgets::{LIGHT, fill_rect, outline, rgb},
 };
 use crate::{
-    editor::{Editor, Handle, View},
+    editor::{CaptureMode, Editor, Handle, View},
     fonts::Fonts,
     model::Point,
 };
@@ -28,6 +28,10 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 mod tests;
 
 impl WindowUi {
+    pub(crate) fn editor_focus(&self) -> Option<Action> {
+        self.interaction.focus
+    }
+
     pub fn present_editor(&mut self, editor: &Editor, notice: &str) -> Result<()> {
         self.present_editor_with(editor, notice, || {})
     }
@@ -53,6 +57,12 @@ impl WindowUi {
             trace.stage("canvas", started, super::interaction_trace::ticks());
         }
         let now = Instant::now();
+        self.preview.light = !self.theme.dark(self.window.theme());
+        self.preview.awaiting_fonts = !self.fonts.ready();
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.preview.stop_keys != self.stop_keys {
+            self.preview.stop_keys.clone_from(&self.stop_keys);
+        }
         let damage = self.preview.render_with_controls(
             &mut self.canvas,
             &mut self.fonts,
@@ -125,8 +135,11 @@ pub(super) struct Preview {
     background: Background,
     layout: Option<Layout>,
     icons: ToolbarIcons,
-    notice: String,
     patch: Vec<u8>,
+    light: bool,
+    stop_keys: [Option<String>; 2],
+    awaiting_fonts: bool,
+    digits: Option<SizeDigits>,
 }
 
 impl Preview {
@@ -180,23 +193,44 @@ impl Preview {
         let view = View::fit(&editor.frame.pixels, size.0, size.1);
         let update = self.background.update(editor, fonts, view, size, scale)?;
         let mut layout = Layout::new(editor, view, window, scale as f32);
+        layout.dark = !self.light;
+        if !notice.is_empty() {
+            layout.notice = Notice::new(&layout, notice, fonts);
+        }
+        if let Some(size) = &mut layout.size
+            && !self.awaiting_fonts
+        {
+            if self
+                .digits
+                .as_ref()
+                .is_none_or(|digits| digits.scale != layout.scale)
+            {
+                self.digits = SizeDigits::new(fonts, layout.scale);
+            }
+            size.system_font = self.digits.is_some();
+        }
         targets.clear();
         targets.extend(layout.targets());
-        layout.update_controls(controls, targets, pointer, now, fonts);
-        self.icons.update(&layout.toolbar, scale as f32);
-        let base = self.background.image(editor);
+        layout.update_controls(controls, targets, pointer, now, fonts, &self.stop_keys);
+        self.icons.update(&layout.toolbar, layout.dark);
+        let base = if editor.mode == CaptureMode::Snapshot {
+            self.background.image(editor)
+        } else {
+            // Keep the annotated background intact for a return to the snapshot.
+            self.background.source(editor)
+        };
         let content = Content {
             editor,
             view,
             source: self.background.source(editor),
             icons: &self.icons,
-            notice,
+            digits: self.digits.as_ref(),
         };
         let mut damage = Damage::default();
 
         if let Some(previous) = &self.layout
             && !matches!(update, BackgroundUpdate::Rebuilt)
-            && self.notice == notice
+            && previous.dark == layout.dark
         {
             layout.add_damage(previous, &mut damage);
             if let BackgroundUpdate::Updated(bounds) = update {
@@ -245,10 +279,6 @@ impl Preview {
         }
 
         self.layout = Some(layout);
-        if self.notice != notice {
-            self.notice.clear();
-            self.notice.push_str(notice);
-        }
         Ok(damage)
     }
 }
@@ -260,11 +290,12 @@ struct Layout {
     handles: [Option<Rect>; 8],
     size: Option<SizeBadge>,
     toolbar: Toolbar,
-    #[cfg(any(windows, target_os = "macos"))]
-    recording: Option<recording::Controls>,
+    dark: bool,
+    mode: CaptureMode,
     draft: Option<(u64, Rect)>,
     text: Option<Field>,
     palette: Option<PaletteLayout>,
+    notice: Option<Notice>,
     tooltip: Option<Tooltip>,
 }
 
@@ -273,51 +304,22 @@ struct Content<'a> {
     view: View,
     source: &'a Pixmap,
     icons: &'a ToolbarIcons,
-    notice: &'a str,
+    digits: Option<&'a SizeDigits>,
 }
 
 impl Layout {
     fn new(editor: &Editor, view: View, window: IntRect, scale: f32) -> Self {
-        let selection = editor.rect.and_then(|rect| {
+        let to_screen = |rect: IntRect| {
             let start = view.screen(Point::new(rect.left() as f32, rect.top() as f32));
             let end = view.screen(Point::new(rect.right() as f32, rect.bottom() as f32));
             Rect::from_ltrb(start.x, start.y, end.x, end.y)
-        });
-        #[cfg(any(windows, target_os = "macos"))]
-        let gif_selection = editor.gif_selection;
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let gif_selection = false;
-        let toolbar = if gif_selection {
-            Toolbar::default()
-        } else {
-            Toolbar::layout(
-                editor,
-                selection,
-                window.width() as f32,
-                window.height() as f32,
-                scale,
-            )
         };
+        let selection = editor.rect.and_then(to_screen);
         let handles = Handle::ALL.map(|handle| {
             let at = view.screen(handle.center(editor.rect?));
             let radius = (4. * scale).round().max(2.);
             Rect::from_xywh(at.x - radius, at.y - radius, 2. * radius, 2. * radius)
         });
-        let size = selection
-            .zip(editor.rect)
-            .and_then(|(selection, source)| SizeBadge::new(source, selection, window, scale));
-        #[cfg(any(windows, target_os = "macos"))]
-        let recording = if gif_selection {
-            recording::Controls::new(
-                window,
-                scale,
-                selection.is_some() && editor.selection_confirmed(),
-                handles,
-                size.as_ref().map(|size| size.bounds),
-            )
-        } else {
-            None
-        };
         let text = editor.text_field().and_then(|(point, value, edit, size)| {
             Field::caption(
                 window,
@@ -327,11 +329,50 @@ impl Layout {
                 (size * view.scale).max(12. * scale),
             )
         });
+        let mut occupied: Vec<_> = handles
+            .into_iter()
+            .flatten()
+            .chain(text.as_ref().map(|field| field.bounds))
+            .collect();
+        let size = selection.zip(editor.rect).and_then(|(selection, source)| {
+            let mut size = SizeBadge::new(source, selection, window, scale)?;
+            let r = size.bounds;
+            size.bounds = place(
+                window.to_rect(),
+                (r.width(), r.height()),
+                &[
+                    (r.x(), r.y()),
+                    (r.x(), selection.bottom() + 8. * scale),
+                    (selection.right() + 8. * scale, r.y()),
+                ],
+                &occupied,
+                3. * scale,
+            )
+            .unwrap_or(r);
+            Some(size)
+        });
+        occupied.extend(size.as_ref().map(|size| size.bounds));
+        let toolbar = Toolbar::layout(
+            editor,
+            selection,
+            editor.selection_before_drag().and_then(to_screen),
+            window.to_rect(),
+            scale,
+            &occupied,
+        );
+        occupied.extend(toolbar.panels.into_iter().flatten());
         let palette = editor.palette.as_ref().and_then(|palette| {
             let color = toolbar
                 .buttons()
                 .find(|b| b.target.action == Action::Edit(crate::editor::EditAction::Color))?;
-            PaletteLayout::new(palette, editor.color(), color.target.bounds, window, scale)
+            PaletteLayout::new(
+                palette,
+                editor.color(),
+                color.target.bounds,
+                window,
+                scale,
+                &occupied,
+            )
         });
         Self {
             window,
@@ -340,8 +381,8 @@ impl Layout {
             handles,
             size,
             toolbar,
-            #[cfg(any(windows, target_os = "macos"))]
-            recording,
+            dark: true,
+            mode: editor.mode,
             draft: if text.is_some() {
                 None
             } else {
@@ -349,20 +390,37 @@ impl Layout {
             },
             text,
             palette,
+            notice: None,
             tooltip: None,
         }
     }
 
     fn targets(&self) -> impl Iterator<Item = Target> + '_ {
-        let targets = self
-            .text
+        self.text
             .iter()
             .map(|field| Target::pointer(field.bounds, Action::TextField))
             .chain(self.toolbar.targets())
-            .chain(self.palette.iter().flat_map(PaletteLayout::hits));
-        #[cfg(any(windows, target_os = "macos"))]
-        let targets = targets.chain(self.recording.iter().flat_map(recording::Controls::targets));
-        targets
+            .chain(self.palette.iter().flat_map(PaletteLayout::hits))
+            .chain(
+                self.notice
+                    .iter()
+                    .map(|n| Target::pointer(n.bounds, Action::PanelBackground)),
+            )
+    }
+
+    fn occupied(&self) -> Vec<Rect> {
+        self.handles
+            .into_iter()
+            .chain(self.toolbar.panels)
+            .chain([
+                self.toolbar.popup,
+                self.palette.as_ref().map(|p| p.bounds),
+                self.size.as_ref().map(|s| s.bounds),
+                self.text.as_ref().map(|f| f.bounds),
+                self.notice.as_ref().map(|n| n.bounds),
+            ])
+            .flatten()
+            .collect()
     }
 
     fn update_controls(
@@ -372,23 +430,39 @@ impl Layout {
         pointer: Option<Point>,
         now: Instant,
         fonts: &mut Fonts,
+        stop_keys: &[Option<String>; 2],
     ) {
         state.reconcile(targets);
         state.sync_hover(pointer.and_then(|point| target_at(targets, point)), now);
+        let popup = targets
+            .iter()
+            .filter(|target| target.group == Some(Group::Popup));
+        if let Some(first) = popup.clone().next()
+            && !popup
+                .clone()
+                .any(|target| Some(target.action) == state.focus)
+        {
+            state.focus = Some(first.action);
+        }
+        if let Some(palette) = &mut self.palette {
+            palette.focus_target = state.focus;
+        }
         for button in self.toolbar.slots.iter_mut().flatten() {
             button.visual = state.visual(button.target, now);
-        }
-        #[cfg(any(windows, target_os = "macos"))]
-        if let Some(recording) = &mut self.recording {
-            recording.update(state, now);
-            return;
         }
         self.tooltip = state.tooltip(now).and_then(|action| {
             let target = targets
                 .iter()
                 .copied()
                 .find(|target| target.enabled && target.action == action)?;
-            Tooltip::new(target, self.window, self.scale, fonts)
+            Tooltip::new(
+                target,
+                self.window,
+                self.scale,
+                fonts,
+                &self.occupied(),
+                stop_keys,
+            )
         });
     }
 
@@ -435,10 +509,20 @@ impl Layout {
                 damage.add(fill_bounds(size.bounds, self.window));
             }
         }
-        for (old, new) in previous.toolbar.panels.into_iter().zip(self.toolbar.panels) {
-            if old != new || previous.toolbar.radius != self.toolbar.radius {
-                damage.add(old.and_then(clip));
-                damage.add(new.and_then(clip));
+        if self.mode != previous.mode {
+            damage.add(self.selection.and_then(clip));
+            damage.add(previous.selection.and_then(clip));
+        }
+        for (old, new) in previous
+            .toolbar
+            .panels
+            .into_iter()
+            .chain([previous.toolbar.popup])
+            .zip(self.toolbar.panels.into_iter().chain([self.toolbar.popup]))
+        {
+            if old != new || previous.toolbar.hint != self.toolbar.hint {
+                damage.add(old.and_then(|r| clip(panel_bounds(r, self.scale))));
+                damage.add(new.and_then(|r| clip(panel_bounds(r, self.scale))));
             }
         }
         for (&old, &new) in previous.toolbar.slots.iter().zip(&self.toolbar.slots) {
@@ -447,10 +531,9 @@ impl Layout {
                 damage.add(new.and_then(|button| clip(button.target.bounds)));
             }
         }
-        #[cfg(any(windows, target_os = "macos"))]
-        if self.recording != previous.recording {
-            for controls in [&self.recording, &previous.recording].into_iter().flatten() {
-                damage.add(clip(controls.bounds));
+        if self.notice != previous.notice {
+            for notice in [&previous.notice, &self.notice].into_iter().flatten() {
+                damage.add(clip(panel_bounds(notice.bounds, self.scale)));
             }
         }
         if self.tooltip != previous.tooltip {
@@ -473,7 +556,7 @@ impl Layout {
         }
         if self.palette != previous.palette {
             for palette in [&self.palette, &previous.palette].into_iter().flatten() {
-                damage.add(clip(palette.bounds));
+                damage.add(clip(panel_bounds(palette.bounds, self.scale)));
             }
         }
     }
@@ -505,7 +588,7 @@ impl Layout {
             source,
             view,
             icons,
-            notice,
+            digits,
         } = *content;
         let draft_visible = self
             .draft
@@ -527,21 +610,6 @@ impl Layout {
         for rect in shades {
             patch.shade(rect);
         }
-        if !notice.is_empty() {
-            let scale = self.scale;
-            let w = self.window.width() as f32;
-            let h = self.window.height() as f32;
-            patch.fill(
-                Rect::from_xywh(0., (h - 50. * scale).max(0.), w, 50. * scale),
-                Color::from_rgba8(29, 35, 40, 255),
-            );
-            patch.label(
-                fonts,
-                Point::new(10. * scale, (h / scale - 48.).max(0.) * scale),
-                notice,
-                13. * scale,
-            );
-        }
         if let Some(selection) = self.selection {
             for (index, border) in borders(selection, self.scale).into_iter().enumerate() {
                 if let Some(border) = border {
@@ -556,7 +624,7 @@ impl Layout {
         if let Some(size) = &self.size
             && patch.intersects(size.bounds)
         {
-            size.paint(patch);
+            size.paint(patch, digits);
         }
         if let Some(text) = &self.text
             && patch.intersects(text.bounds)
@@ -564,30 +632,48 @@ impl Layout {
             text.paint(patch, fonts);
         }
 
-        for panel in self.toolbar.panels.into_iter().flatten() {
-            patch.rounded_rect(
-                panel,
-                self.toolbar.radius,
-                Color::from_rgba8(32, 38, 48, 255),
+        for panel in self
+            .toolbar
+            .panels
+            .into_iter()
+            .chain([self.toolbar.popup])
+            .flatten()
+        {
+            paint_panel(patch, panel, self.toolbar.scale, self.dark);
+        }
+        if let (Some(hint), Some(panel)) = (self.toolbar.hint, self.toolbar.panels[1])
+            && let Some(bounds) = Rect::from_xywh(
+                panel.left(),
+                panel.top() + 3. * self.toolbar.scale,
+                panel.width(),
+                26. * self.toolbar.scale,
+            )
+        {
+            buttons::center_text(
+                patch,
+                fonts,
+                bounds,
+                hint,
+                13. * self.toolbar.scale,
+                ink(self.dark),
             );
         }
         for (&button, icon) in self.toolbar.slots.iter().zip(icons.images()) {
             if let Some(button) = button
                 && patch.intersects(button.target.bounds)
             {
-                paint_toolbar_button(patch, button, icon, self.scale);
+                paint_toolbar_button(patch, fonts, button, icon, self.toolbar.scale, self.dark);
             }
         }
-        #[cfg(any(windows, target_os = "macos"))]
-        if let Some(recording) = &self.recording
-            && patch.intersects(recording.bounds)
-        {
-            recording.paint(patch, fonts);
-        }
         if let Some(palette) = &self.palette
-            && patch.intersects(palette.bounds)
+            && patch.intersects(panel_bounds(palette.bounds, self.scale))
         {
-            palette.paint(patch, fonts);
+            palette.paint(patch, fonts, self.scale, self.dark);
+        }
+        if let Some(notice) = &self.notice
+            && patch.intersects(panel_bounds(notice.bounds, self.scale))
+        {
+            notice.paint(patch, fonts, self.scale, self.dark);
         }
         if let Some(tooltip) = &self.tooltip
             && patch.intersects(tooltip.bounds)
@@ -597,93 +683,72 @@ impl Layout {
     }
 }
 
-fn paint_toolbar_button(
-    patch: &mut Patch<'_>,
-    button: super::toolbar::Button,
-    icon: Option<&Pixmap>,
-    scale: f32,
-) {
-    let bounds = button.target.bounds;
-    let scale = scale.min(bounds.width() / 24.).min(bounds.height() / 24.);
-    let visual = button.visual;
-    let color = match (button.selected, visual.pressed) {
-        (true, true) => [44, 99, 164],
-        (true, false) => [48, 80, 119],
-        (false, true) => [70, 87, 109],
-        (false, false) => [32, 38, 48],
-    };
-    if button.selected || visual.pressed || visual.hover > 0 {
-        let color = color.map(|channel| channel + ((u16::from(visual.hover) * 23) / 255) as u8);
-        patch.rounded_rect(bounds, 5. * scale, rgb(color));
-    }
-    if button.selected {
-        let marker = Rect::from_xywh(
-            bounds.left() + 2. * scale,
-            bounds.top() + 9. * scale,
-            2. * scale,
-            bounds.height() - 18. * scale,
-        );
-        patch.fill(marker, Color::from_rgba8(124, 191, 255, 255));
-    }
-    let center = Point::new(
-        (bounds.left() + bounds.right()) / 2.,
-        (bounds.top() + bounds.bottom()) / 2.,
-    );
-    if let Some(icon) = icon {
-        patch.icon(
-            icon,
-            (
-                (center.x - icon.width() as f32 / 2.).round() as i32,
-                (center.y - icon.height() as f32 / 2.).round() as i32,
-            ),
-        );
-    } else {
-        match button.target.action {
-            #[cfg(any(windows, target_os = "macos"))]
-            Action::RecordVideo => {
-                if let Some(dot) = Rect::from_xywh(
-                    center.x - 7. * scale,
-                    center.y - 7. * scale,
-                    14. * scale,
-                    14. * scale,
-                ) {
-                    patch.rounded_rect(dot, 7. * scale, rgb([242, 82, 82]));
-                }
+#[derive(PartialEq)]
+struct Notice {
+    bounds: Rect,
+    text: String,
+}
+
+impl Notice {
+    fn new(layout: &Layout, message: &str, fonts: &mut Fonts) -> Option<Self> {
+        let window = layout.window.to_rect();
+        let scale = layout.scale;
+        let gap = 12. * scale;
+        let size = 13. * scale;
+        let avoid = layout.occupied();
+        let measured = fonts.width(message, size).ceil();
+        // Prefer a single line near the bottom, then try the opposite edge.
+        // Narrower columns also fit beside a palette on a short display.
+        for limit in [740., 460., 280.] {
+            let column = (window.width() - 4. * gap).min(limit * scale).max(1.);
+            let width = measured.min(column) + 2. * gap;
+            let lines = fonts.wrap(message, column, size);
+            let height = 16. * scale + (1.25 * size * lines.len() as f32).ceil();
+            let x = (window.width() - width) / 2.;
+            let y = window.height() - height - gap;
+            if let Some(bounds) = place(
+                window,
+                (width, height),
+                &[(x, y), (x, gap), (gap, gap), (gap, y)],
+                &avoid,
+                6. * scale,
+            ) {
+                return Some(Self {
+                    bounds,
+                    text: lines.join("\n"),
+                });
             }
-            Action::Edit(crate::editor::EditAction::Color) => {
-                if let Some(sample) = Rect::from_xywh(
-                    center.x - 7. * scale,
-                    center.y - 7. * scale,
-                    14. * scale,
-                    14. * scale,
-                ) {
-                    patch.rounded_rect(sample, 7. * scale, Color::WHITE);
-                    if let Some(inner) = sample.inset(scale, scale) {
-                        patch.rounded_rect(inner, 6. * scale, rgb(button.swatch));
-                    }
-                }
-            }
-            Action::Edit(crate::editor::EditAction::Width) => {
-                let thickness = button.width * scale;
-                if let Some(sample) = Rect::from_xywh(
-                    center.x - 8. * scale,
-                    center.y - thickness / 2.,
-                    16. * scale,
-                    thickness,
-                ) {
-                    patch.rounded_rect(sample, thickness / 2., Color::WHITE);
-                }
-            }
-            _ => {}
         }
+        // Keep the action and final cause visible even for very long file paths.
+        [330., 230., 165.].into_iter().find_map(|limit| {
+            let width = (window.width() - 2. * gap).min(limit * scale);
+            let bounds = place(window, (width, 66. * scale), &[(gap, gap)], &avoid, scale)?;
+            let lines = fonts.wrap(message, width - 2. * gap, size);
+            let text = if lines.len() > 3 {
+                format!("{}\n…\n{}", lines.first()?, lines.last()?)
+            } else {
+                lines.join("\n")
+            };
+            Some(Self { bounds, text })
+        })
     }
-    if visual.focused
-        && let Some(r) = bounds.inset(2. * scale, 2. * scale)
-    {
-        let stroke = 2. * scale;
-        let color = Color::from_rgba8(185, 225, 255, 255);
-        for edge in outline(r, stroke) {
-            patch.fill(edge, color);
+
+    fn paint(&self, patch: &mut Patch<'_>, fonts: &mut Fonts, scale: f32, dark: bool) {
+        paint_panel(patch, self.bounds, scale, dark);
+        if let Some(clip) = patch.local_bounds(Some(self.bounds)) {
+            let position = Point::new(
+                (self.bounds.left() + 12. * scale).round() - patch.bounds.left() as f32,
+                (self.bounds.top() + 8. * scale).round() - patch.bounds.top() as f32,
+            );
+            let color = if dark { [255, 193, 169] } else { [147, 48, 20] };
+            fonts.draw_clipped(
+                &mut patch.pixels,
+                position,
+                &self.text,
+                13. * scale,
+                color,
+                Some(clip),
+            );
         }
     }
 }
@@ -691,13 +756,21 @@ fn paint_toolbar_button(
 #[derive(PartialEq)]
 struct Tooltip {
     bounds: Rect,
-    text: &'static str,
+    text: String,
 }
 
 impl Tooltip {
-    fn new(target: Target, window: IntRect, scale: f32, fonts: &mut Fonts) -> Option<Self> {
+    fn new(
+        target: Target,
+        window: IntRect,
+        scale: f32,
+        fonts: &mut Fonts,
+        avoid: &[Rect],
+        _stop_keys: &[Option<String>; 2],
+    ) -> Option<Self> {
         use crate::editor::{EditAction as Edit, Tool};
         let text = match target.action {
+            Action::Edit(Edit::Tool(Tool::Select)) => "Переместить область",
             Action::Edit(Edit::Tool(Tool::Arrow)) => "Стрелка",
             Action::Edit(Edit::Tool(Tool::Box)) => "Прямоугольник",
             Action::Edit(Edit::Tool(Tool::Pen)) => "Перо",
@@ -706,10 +779,33 @@ impl Tooltip {
             Action::Edit(Edit::Width) => "Толщина",
             Action::Edit(Edit::Undo) if cfg!(target_os = "macos") => "Отменить · ⌘Z",
             Action::Edit(Edit::Undo) => "Отменить · Ctrl+Z",
+            #[cfg(target_os = "macos")]
+            Action::Copy => "Копировать · ⌘C",
             #[cfg(windows)]
-            Action::Copy => "Копировать",
+            Action::Copy => "Копировать · Ctrl+C",
             #[cfg(any(windows, target_os = "macos"))]
-            Action::RecordVideo => "Записать",
+            Action::RecordVideo => "Начать запись видео",
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::StartRecording => "Начать запись GIF",
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::Command(crate::model::Command::ToggleAudio(
+                crate::settings::AudioInput::Microphone,
+            )) => "Микрофон",
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::Command(crate::model::Command::ToggleAudio(
+                crate::settings::AudioInput::System,
+            )) => "Системный звук",
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::Edit(Edit::Mode(CaptureMode::Snapshot)) => "Снимок области",
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::Edit(Edit::Mode(CaptureMode::Video)) => "Видео области",
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::Edit(Edit::Mode(CaptureMode::Gif)) => "GIF без звука",
+            Action::Palette(crate::window::PaletteAction::Hex) => "Цвет в формате HEX",
+            Action::Palette(crate::window::PaletteAction::Hue) => "Оттенок · стрелки",
+            Action::Palette(crate::window::PaletteAction::Shade) => {
+                "Насыщенность и яркость · стрелки"
+            }
             Action::Save if cfg!(target_os = "macos") => "Сохранить · ⌘S",
             Action::Save => "Сохранить · Ctrl+S",
             Action::Close => "Закрыть · Esc",
@@ -717,7 +813,18 @@ impl Tooltip {
         };
         let w = window.width() as f32;
         let h = window.height() as f32;
-        let width = (fonts.width(text, 13. * scale).ceil() + 16. * scale).min(w);
+        let text = text.to_owned();
+        #[cfg(any(windows, target_os = "macos"))]
+        let text = if let Some(key) = match target.action {
+            Action::StartRecording => _stop_keys[0].as_deref(),
+            Action::RecordVideo => _stop_keys[1].as_deref(),
+            _ => None,
+        } {
+            format!("{text} · Стоп {key}")
+        } else {
+            text
+        };
+        let width = (fonts.width(&text, 13. * scale).ceil() + 16. * scale).min(w);
         let height = (25. * scale).min(h);
         let r = target.bounds;
         let gap = 8. * scale;
@@ -736,11 +843,12 @@ impl Tooltip {
             };
             (r.left() + (r.width() - width) / 2., y)
         };
-        let bounds = Rect::from_xywh(
-            x.clamp(0., w - width).round(),
-            y.clamp(0., h - height).round(),
-            width.floor(),
-            height.floor(),
+        let bounds = place(
+            window.to_rect(),
+            (width, height),
+            &[(x, y), (r.right() + gap, y), (x, r.bottom() + gap)],
+            avoid,
+            3. * scale,
         )?;
         Some(Self { bounds, text })
     }
@@ -754,11 +862,66 @@ impl Tooltip {
                     (self.bounds.left() + 8. * scale).round() - patch.bounds.left() as f32,
                     (self.bounds.top() + 4. * scale).round() - patch.bounds.top() as f32,
                 ),
-                self.text,
+                &self.text,
                 13. * scale,
                 LIGHT,
                 Some(clip),
             );
+        }
+    }
+}
+
+// Glyphs are immutable at a given DPI. Reusing these small tiles keeps the
+// shaping engine off the pointer-move path as the width and height change.
+struct SizeDigits {
+    scale: f32,
+    tiles: Vec<Pixmap>,
+}
+
+impl SizeDigits {
+    const BACKGROUND: [u8; 3] = [27, 35, 48];
+
+    fn new(fonts: &mut Fonts, scale: f32) -> Option<Self> {
+        let w = (9. * scale).round() as u32;
+        let h = (19. * scale).round() as u32;
+        let bounds = IntRect::from_xywh(0, 0, w, h)?;
+        let mut tiles = Vec::with_capacity(11);
+        for ch in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "×"] {
+            let mut tile = Pixmap::new(w, h)?;
+            tile.fill(rgb(Self::BACKGROUND));
+            buttons::center_text(
+                &mut Patch {
+                    pixels: tile.as_mut(),
+                    bounds,
+                },
+                fonts,
+                bounds.to_rect(),
+                ch,
+                13. * scale,
+                LIGHT,
+            );
+            tiles.push(tile);
+        }
+        Some(Self { scale, tiles })
+    }
+
+    fn paint(&self, patch: &mut Patch<'_>, r: Rect, label: &str) {
+        let cell = self.tiles[0].width() as i32;
+        let gap = cell / 2;
+        let width = (label.chars().count() as i32 - 2) * cell + 2 * gap;
+        let mut left = (r.x() + (r.width() - width as f32) / 2.).round() as i32;
+        let top = (r.y() + (r.height() - self.tiles[0].height() as f32) / 2.).round() as i32;
+        for ch in label.chars() {
+            let index = match ch {
+                '0'..='9' => ch as usize - '0' as usize,
+                '×' => 10,
+                _ => {
+                    left += gap;
+                    continue;
+                }
+            };
+            patch.icon(&self.tiles[index], (left, top));
+            left += cell;
         }
     }
 }
@@ -768,6 +931,7 @@ struct SizeBadge {
     bounds: Rect,
     text: String,
     pixel: f32,
+    system_font: bool,
 }
 
 impl SizeBadge {
@@ -775,8 +939,10 @@ impl SizeBadge {
         let text = format!("{} × {}", source.width(), source.height());
         let pixel = (1.5 * scale).round().max(1.);
         let pad = 3. * pixel;
-        let width = (4. * text.chars().count() as f32 - 1.) * pixel + 2. * pad;
-        let height = 5. * pixel + 2. * pad;
+        let chars = text.chars().count() as f32;
+        let width = ((4. * chars - 1.) * pixel + 2. * pad)
+            .max((9. * scale).round() * (chars - 1.) + (16. * scale).round());
+        let height = (5. * pixel + 2. * pad).max((26. * scale).round());
         let gap = (8. * scale).round();
         let x = selection.left().min(window.width() as f32 - width).max(0.);
         let above = selection.top() - height - gap;
@@ -790,10 +956,18 @@ impl SizeBadge {
             bounds: Rect::from_xywh(x.round(), y.round(), width, height)?,
             text,
             pixel,
+            system_font: false,
         })
     }
 
-    fn paint(&self, patch: &mut Patch<'_>) {
+    fn paint(&self, patch: &mut Patch<'_>, digits: Option<&SizeDigits>) {
+        if self.system_font
+            && let Some(digits) = digits
+        {
+            patch.rounded_rect(self.bounds, 6. * digits.scale, rgb(SizeDigits::BACKGROUND));
+            digits.paint(patch, self.bounds, &self.text);
+            return;
+        }
         // The size is available during the first drag while system fonts load.
         const DIGITS: [[u8; 5]; 10] = [
             [7, 5, 5, 5, 7],
@@ -929,11 +1103,12 @@ impl Patch<'_> {
                 .enumerate()
             {
                 let dx = edge(region.left() + offset as i32, bounds.left(), bounds.right());
-                let alpha = if dx == 0. || dy == 0. {
+                let coverage = if dx == 0. || dy == 0. {
                     255
                 } else {
                     ((radius + 0.5 - dx.hypot(dy)).clamp(0., 1.) * 255.).round() as u16
                 };
+                let alpha = ((color.alpha() * 255.).round() as u16 * coverage + 127) / 255;
                 if alpha == 255 {
                     *pixel = [red as u8, green as u8, blue as u8, 255];
                     continue;
@@ -1044,14 +1219,6 @@ impl Patch<'_> {
     fn local_bounds(&self, rect: Option<Rect>) -> Option<IntRect> {
         // Match the full-size non-antialiased rectangle before clipping to a patch.
         fill_bounds(rect?, self.bounds)?.translate(-self.bounds.left(), -self.bounds.top())
-    }
-
-    fn label(&mut self, fonts: &mut Fonts, at: Point, text: &str, size: f32) {
-        let local = Point::new(
-            at.x.round() - self.bounds.left() as f32,
-            at.y.round() - self.bounds.top() as f32,
-        );
-        fonts.draw(&mut self.pixels, local, text, size, LIGHT);
     }
 }
 

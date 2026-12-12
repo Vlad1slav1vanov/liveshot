@@ -23,6 +23,7 @@ unsafe extern "C" {
         id: u32,
         system: bool,
         mic: bool,
+        cursor: bool,
         out: &mut *mut c_void,
         width: &mut u32,
         height: &mut u32,
@@ -91,6 +92,7 @@ impl DisplayStream {
     pub(crate) fn open(
         display: u32,
         expected_size: Option<IntSize>,
+        show_cursor: bool,
         audio: AudioSources,
     ) -> Result<Self> {
         let (mut width, mut height, mut handle) = (0, 0, ptr::null_mut());
@@ -99,6 +101,7 @@ impl DisplayStream {
                 display,
                 audio.system,
                 audio.microphone,
+                show_cursor,
                 &mut handle,
                 &mut width,
                 &mut height,
@@ -137,8 +140,8 @@ pub(super) struct Source {
 }
 
 impl Source {
-    pub fn new(target: Target, audio: AudioSources) -> Result<Self> {
-        let stream = DisplayStream::open(target.display, target.expected_size, audio)?;
+    pub fn new(target: Target, audio: AudioSources, show_cursor: bool) -> Result<Self> {
+        let stream = DisplayStream::open(target.display, target.expected_size, show_cursor, audio)?;
         let frame = Frame::new(stream.display_size, target.selection)?;
         Ok(Self { stream, frame })
     }

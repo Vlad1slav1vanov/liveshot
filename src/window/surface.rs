@@ -60,6 +60,9 @@ impl WindowUi {
 
         Ok(Self {
             window,
+            theme: Default::default(),
+            #[cfg(any(windows, target_os = "macos"))]
+            stop_keys: Default::default(),
             surface,
             canvas: Pixmap::new(1, 1).context("Не удалось создать поверхность окна")?,
             preview: Default::default(),
@@ -67,7 +70,11 @@ impl WindowUi {
             output_history: OutputHistory::default(),
             trace: None,
             hits: vec![],
-            interaction: Default::default(),
+            interaction: {
+                let mut state = super::Interaction::default();
+                state.set_reduced_motion(crate::instance::reduced_motion());
+                state
+            },
             pointer: None,
             control_update_at: None,
             settings_view: Default::default(),

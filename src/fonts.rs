@@ -53,6 +53,19 @@ impl TextLayout {
 }
 
 impl Fonts {
+    pub(crate) fn ready(&self) -> bool {
+        self.cache.is_some()
+    }
+
+    pub(crate) fn supports(&mut self, text: &str) -> bool {
+        self.shape(text, 14.).is_some_and(|buffer| {
+            buffer
+                .layout_runs()
+                .flat_map(|run| run.glyphs)
+                .all(|glyph| glyph.glyph_id != 0)
+        })
+    }
+
     pub(crate) fn preload(labels: impl IntoIterator<Item = &'static str>, size: f32) -> Self {
         let system = FontSystem::new();
         let has_fonts = system.db().faces().next().is_some();
@@ -163,6 +176,29 @@ impl Fonts {
     }
 
     fn shape(&mut self, text: &str, size: f32) -> Option<Buffer> {
+        self.shape_weight(text, size, cosmic_text::Weight::NORMAL)
+    }
+
+    pub(crate) fn draw_heading(
+        &mut self,
+        canvas: &mut PixmapMut<'_>,
+        at: Point,
+        text: &str,
+        size: f32,
+        rgb: [u8; 3],
+    ) {
+        let layout = TextLayout {
+            buffer: self.shape_weight(text, size, cosmic_text::Weight::SEMIBOLD),
+        };
+        self.draw_layout(canvas, at, &layout, rgb, None);
+    }
+
+    fn shape_weight(
+        &mut self,
+        text: &str,
+        size: f32,
+        weight: cosmic_text::Weight,
+    ) -> Option<Buffer> {
         if text.is_empty() || size < 1. {
             return None;
         }
@@ -193,7 +229,7 @@ impl Fonts {
         buffer.set_text(
             system,
             text,
-            &Attrs::new().family(Family::SansSerif),
+            &Attrs::new().family(Family::SansSerif).weight(weight),
             Shaping::Advanced,
         );
         buffer.shape_until_scroll(system, false);

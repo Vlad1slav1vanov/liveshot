@@ -17,9 +17,8 @@ pub(crate) use macos::DisplayStream;
 use windows as platform;
 
 use crate::{
-    app::Event,
+    app::{Event, result::Preview},
     model::{Capture, Display},
-    recording_stage::Stage,
     settings::{AudioSources, Settings},
     storage,
 };
@@ -47,6 +46,39 @@ pub(crate) struct Target {
 }
 
 impl Target {
+    #[cfg(windows)]
+    pub fn menu_display(display: crate::capture::RecordingDisplay) -> Result<Self> {
+        Ok(Self {
+            display,
+            expected_size: None,
+            selection: None,
+        })
+    }
+
+    pub(crate) fn monitor_id(&self) -> usize {
+        #[cfg(target_os = "macos")]
+        {
+            self.display as usize
+        }
+        #[cfg(windows)]
+        {
+            self.display.identity().0
+        }
+    }
+
+    pub(crate) fn selection(&self) -> Option<IntRect> {
+        self.selection
+    }
+
+    pub(crate) fn fix_display_size(&mut self, size: IntSize) -> Result<()> {
+        ensure!(
+            self.expected_size.is_none_or(|old| old == size),
+            "Изменился размер дисплея"
+        );
+        self.expected_size = Some(size);
+        Ok(())
+    }
+
     #[cfg(target_os = "macos")]
     pub fn menu_display(display: u32) -> Result<Self> {
         ensure!(display != 0, "Не удалось определить монитор меню");
@@ -97,12 +129,12 @@ impl std::error::Error for Cancelled {}
 pub(crate) struct Saved {
     pub path: PathBuf,
     pub interrupted: Option<String>,
+    pub preview: Option<Preview>,
 }
 
 pub(crate) struct Session {
     pub id: u64,
-    pub stage: Stage,
-    stop: Sender<Instant>,
+    stop: Option<Sender<Instant>>,
     worker: JoinHandle<()>,
 }
 
@@ -114,16 +146,21 @@ impl Session {
         proxy: EventLoopProxy<Event>,
     ) -> Result<Self> {
         let audio = settings.audio;
+        let show_cursor = settings.show_cursor;
         let directory = settings.directory.clone();
         Self::spawn(id, move |commands| {
             let result = (|| {
                 let folder = Settings::destination(directory)?;
-                let (path, interrupted) = storage::save_video(&folder, |path| {
-                    record(target, audio, path, &commands, || {
-                        let _ = proxy.send_event(Event::VideoStarted(id));
+                let (path, (interrupted, preview)) = storage::save_video(&folder, |path| {
+                    record(target, audio, show_cursor, path, &commands, |first| {
+                        let _ = proxy.send_event(Event::VideoStarted(id, first));
                     })
                 })?;
-                Ok(Saved { path, interrupted })
+                Ok(Saved {
+                    path,
+                    interrupted,
+                    preview,
+                })
             })();
             let _ = proxy.send_event(Event::VideoFinished(id, result));
         })
@@ -139,15 +176,14 @@ impl Session {
             .spawn(move || run(commands))?;
         Ok(Self {
             id,
-            stage: Stage::default(),
-            stop,
+            stop: Some(stop),
             worker,
         })
     }
 
-    pub fn stop(&mut self, quit: bool) {
-        if self.stage.stop(quit) {
-            let _ = self.stop.send(Instant::now());
+    pub fn stop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(Instant::now());
         }
     }
 
@@ -173,37 +209,61 @@ fn audio_until(
     Ok(())
 }
 
+fn check_cancelled(stop: &Receiver<Instant>) -> Result<()> {
+    if matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+        Ok(())
+    } else {
+        Err(Cancelled.into())
+    }
+}
+
+fn wait_for_picture(
+    stop: &Receiver<Instant>,
+    deadline: Instant,
+    mut poll: impl FnMut() -> Result<bool>,
+) -> Result<Instant> {
+    loop {
+        check_cancelled(stop)?;
+        let frame = poll();
+        let now = Instant::now();
+        check_cancelled(stop)?;
+        if frame? {
+            return Ok(now);
+        }
+        ensure!(now < deadline, "Не получен первый кадр монитора");
+        let interval = (deadline - now).min(Duration::from_millis(5));
+        if !matches!(stop.recv_timeout(interval), Err(RecvTimeoutError::Timeout)) {
+            return Err(Cancelled.into());
+        }
+    }
+}
+
 fn record(
     target: Target,
     audio: AudioSources,
+    show_cursor: bool,
     path: &Path,
     stop: &Receiver<Instant>,
-    started: impl FnOnce(),
-) -> Result<Option<String>> {
+    started: impl FnOnce(Instant),
+) -> Result<(Option<String>, Option<Preview>)> {
+    check_cancelled(stop)?;
     #[cfg(windows)]
     let _com = platform::Apartment::new()?;
-    let mut source = platform::Source::new(target, audio)?;
+    let mut source = platform::Source::new(target, audio, show_cursor)?;
+    check_cancelled(stop)?;
     let has_audio = audio.microphone || audio.system;
     let mut writer = platform::Writer::new(path, source.frame.size, has_audio)?;
     let mut mixer = Mixer::new(audio);
     let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        if stop.try_recv().is_ok() {
-            return Err(Cancelled.into());
-        }
-        if source.poll(&mut mixer)? {
-            break;
-        }
-        ensure!(Instant::now() < deadline, "Не получен первый кадр монитора");
-        thread::sleep(Duration::from_millis(5));
-    }
+    let wall = wait_for_picture(stop, deadline, || source.poll(&mut mixer))?;
+    let origin = platform::clock();
+    started(wall);
+    let size = source.frame.size;
+    let thumbnail = preview_frame(&source.frame);
     let mut pending = vec![0; source.frame.pixels.len()];
     std::mem::swap(&mut pending, &mut source.frame.pixels);
-    let wall = Instant::now();
-    let origin = platform::clock();
     let mut pts = 0;
     let mut index = 0;
-    let mut started = Some(started);
     let mut interrupted = None;
     let end = loop {
         let next = (index + 1) * SECOND / 30;
@@ -225,9 +285,6 @@ fn record(
         }
         .max(pts + 1);
         writer.video(&pending, pts, end - pts)?;
-        if let Some(started) = started.take() {
-            started();
-        }
         pts = end;
         match update {
             Ok(true) => std::mem::swap(&mut pending, &mut source.frame.pixels),
@@ -262,7 +319,39 @@ fn record(
     } else {
         finalize?;
     }
-    Ok(interrupted)
+    let preview = thumbnail.map(|frame| Preview {
+        frame,
+        size: (size.width(), size.height()),
+        duration: Duration::from_nanos(end as u64 * 100),
+    });
+    Ok((interrupted, preview))
+}
+
+// Keep only a reduced copy of the first frame while the encoder owns the video.
+fn preview_frame(frame: &frame::Frame) -> Option<tiny_skia::Pixmap> {
+    let (w, h) = (frame.size.width(), frame.size.height());
+    let scale = (160. / w as f64).min(90. / h as f64).min(1.);
+    let width = ((w as f64 * scale).round() as u32).max(1);
+    let height = ((h as f64 * scale).round() as u32).max(1);
+    let mut image = tiny_skia::Pixmap::new(width, height)?;
+    for (row, pixels) in image
+        .data_mut()
+        .chunks_exact_mut(4 * width as usize)
+        .enumerate()
+    {
+        let y = row * h as usize / height as usize;
+        for (col, out) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = col * w as usize / width as usize;
+            let p = (y * w as usize + x) * 4;
+            out.copy_from_slice(&[
+                frame.pixels[p + 2],
+                frame.pixels[p + 1],
+                frame.pixels[p],
+                255,
+            ]);
+        }
+    }
+    Some(image)
 }
 
 fn next_frame_index(previous: i64, elapsed: i64) -> i64 {

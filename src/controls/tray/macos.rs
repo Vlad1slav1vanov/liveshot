@@ -1,87 +1,64 @@
-use super::ITEMS;
 use crate::{
-    app::Event,
+    app::{
+        Event,
+        menu::{Request, State},
+    },
     icons::png_rgba,
     model::Command,
-    recording_stage::Stage,
-    settings::{AudioInput, AudioSources},
-    video::Target,
 };
 use anyhow::{Context, Result};
-use std::cell::Cell;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    cell::{Cell, RefCell},
+    sync::{Arc, Mutex},
 };
 use tray_icon::{
     Icon, TrayIconBuilder,
-    menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem},
+    menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 use winit::event_loop::EventLoopProxy;
 
 unsafe extern "C" {
     fn ls_watch_record_menu(menu: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     fn ls_unwatch_record_menu(observer: *mut std::ffi::c_void);
-    fn ls_notify_saved(path: *const std::ffi::c_char, reason: *const std::ffi::c_char);
     fn ls_record_menu_display() -> u32;
 }
 
-pub struct TrayIcon {
-    icon: tray_icon::TrayIcon,
-    gif: MenuItem,
-    video: MenuItem,
-    mic: CheckMenuItem,
-    system: CheckMenuItem,
-    gif_active: Arc<AtomicBool>,
-    video_active: Arc<AtomicBool>,
-    recording_state: Cell<RecordingMenuState>,
-    menu_observer: *mut std::ffi::c_void,
-    idle_icon: Icon,
-    recording_icon: Icon,
+enum NativeRow {
+    Text(MenuItem),
+    Check(CheckMenuItem),
+    Separator,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct RecordingMenuState {
-    gif: Option<Stage>,
-    video: Option<Stage>,
-    capture_blocked: bool,
+type Actions = Arc<Mutex<Vec<(String, Command, u64)>>>;
+
+pub struct TrayIcon {
+    icon: tray_icon::TrayIcon,
+    actions: Actions,
+    rows: RefCell<Vec<NativeRow>>,
+    revision: Cell<u64>,
+    menu_observer: Cell<*mut std::ffi::c_void>,
+    idle_icon: Icon,
+    recording_icon: Icon,
+    recording: Cell<bool>,
 }
 
 pub fn tray(proxy: EventLoopProxy<Event>) -> Result<TrayIcon> {
-    let menu = Menu::new();
-    let gif = MenuItem::with_id("gif", "Записать GIF", true, None);
-    let video = MenuItem::with_id("video", "Записать весь экран", true, None);
-    let mic = CheckMenuItem::with_id("microphone", "Микрофон", true, false, None);
-    let system = CheckMenuItem::with_id("system", "Системный звук", true, true, None);
-    for (_, id, label) in ITEMS {
-        if id == "settings" {
-            menu.append_items(&[&gif, &video, &mic, &system])?;
-        }
-        menu.append(&MenuItem::with_id(id, label, true, None))?;
-    }
-    let gif_active = Arc::new(AtomicBool::new(false));
-    let video_active = Arc::new(AtomicBool::new(false));
-    let gif_running = gif_active.clone();
-    let video_running = video_active.clone();
+    let actions: Actions = Default::default();
+    let mapping = actions.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-        let event = match event.id.as_ref() {
-            "gif" if gif_running.load(Ordering::Acquire) => Event::Menu(Command::StopGif),
-            "gif" => Event::GifMenu(unsafe { ls_record_menu_display() }),
-            "video" if video_running.load(Ordering::Acquire) => Event::Menu(Command::StopVideo),
-            "video" => {
-                let display = unsafe { ls_record_menu_display() };
-                Event::VideoMenu(Target::menu_display(display))
-            }
-            "microphone" => Event::Menu(Command::ToggleAudio(AudioInput::Microphone)),
-            "system" => Event::Menu(Command::ToggleAudio(AudioInput::System)),
-            id => {
-                let Some(&(command, _, _)) = ITEMS.iter().find(|(_, key, _)| *key == id) else {
-                    return;
-                };
-                Event::Menu(command)
-            }
-        };
-        let _ = proxy.send_event(event);
+        let action = mapping.lock().ok().and_then(|list| {
+            list.iter()
+                .find(|(id, _, _)| id == event.id.as_ref())
+                .cloned()
+        });
+        if let Some((_, command, revision)) = action {
+            let display = Ok(unsafe { ls_record_menu_display() });
+            let _ = proxy.send_event(Event::MenuAction(Request {
+                command,
+                revision,
+                display,
+            }));
+        }
     })));
     let (rgba, w, h) = png_rgba(include_bytes!("../../../assets/icons/tray-light.png"))?;
     let idle_icon = Icon::from_rgba(rgba, w, h)?;
@@ -100,110 +77,98 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<TrayIcon> {
         }
         Icon::from_rgba(rgba, w, h)?
     };
-    let native_menu = menu.ns_menu();
     let icon = TrayIconBuilder::new()
         .with_tooltip("Liveshot")
         .with_icon_templated(idle_icon.clone())
-        .with_menu(Box::new(menu))
         .build()
         .context("Не удалось создать меню Liveshot")?;
-    let menu_observer = unsafe { ls_watch_record_menu(native_menu) };
     Ok(TrayIcon {
         icon,
-        gif,
-        video,
-        mic,
-        system,
-        gif_active,
-        video_active,
-        recording_state: Cell::default(),
-        menu_observer,
+        actions,
+        rows: Default::default(),
+        revision: Cell::default(),
+        menu_observer: Cell::new(std::ptr::null_mut()),
         idle_icon,
         recording_icon,
+        recording: Cell::default(),
     })
 }
 
 impl TrayIcon {
-    pub fn notify_saved(&self, path: &std::path::Path, interrupted: Option<&str>) -> bool {
-        use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
-            return false;
-        };
-        let reason = interrupted.and_then(|reason| CString::new(reason).ok());
-        unsafe {
-            ls_notify_saved(
-                path.as_ptr(),
-                reason.as_deref().map_or(std::ptr::null(), |s| s.as_ptr()),
-            );
-        }
-        true
-    }
-
-    pub fn set_audio(&self, audio: AudioSources) {
-        self.mic.set_checked(audio.microphone);
-        self.system.set_checked(audio.system);
-    }
-
-    pub fn set_recording_state(
-        &self,
-        gif: Option<Stage>,
-        video: Option<Stage>,
-        capture_blocked: bool,
-    ) {
-        let state = RecordingMenuState {
-            gif,
-            video,
-            capture_blocked,
-        };
-        let previous = self.recording_state.replace(state);
-        if previous == state {
-            return;
-        }
-
-        self.gif_active.store(gif.is_some(), Ordering::Release);
-        self.video_active.store(video.is_some(), Ordering::Release);
-        let (gif_label, gif_tooltip) = match gif {
-            None => ("Записать GIF", Stage::tooltip(video.as_ref())),
-            Some(Stage::Starting) => ("Остановить GIF", "Liveshot · Подготовка GIF"),
-            Some(Stage::Capturing) => ("Остановить GIF", "Liveshot · Запись GIF"),
-            Some(Stage::Finishing { .. }) => ("Сохранение GIF…", "Liveshot · Сохранение GIF"),
-        };
-        self.gif.set_text(gif_label);
-        self.gif
-            .set_enabled(recording_item_enabled(gif, video, capture_blocked));
-        self.video.set_text(Stage::menu_label(video.as_ref()));
-        self.video
-            .set_enabled(recording_item_enabled(video, gif, capture_blocked));
-        let _ = self.icon.set_tooltip(Some(gif_tooltip));
-
-        let capturing =
-            |state: RecordingMenuState| state.gif.or(state.video) == Some(Stage::Capturing);
-        match (capturing(previous), capturing(state)) {
-            (false, true) => {
-                let _ = self.icon.set_icon(Some(self.recording_icon.clone()));
+    fn replace_menu(&self, state: &State) -> Result<()> {
+        let menu = Menu::new();
+        let mut actions = vec![];
+        let mut rows = vec![];
+        for (index, row) in state.rows.iter().enumerate() {
+            let id = format!("liveshot-{}-{index}", state.revision);
+            if row.enabled
+                && let Some(cmd) = row.action
+            {
+                actions.push((id.clone(), cmd, state.revision));
             }
-            (true, false) => {
+            rows.push(if row.label.is_empty() {
+                menu.append(&PredefinedMenuItem::separator())?;
+                NativeRow::Separator
+            } else if let Some(checked) = row.checked {
+                let item = CheckMenuItem::with_id(id, &row.label, row.enabled, checked, None);
+                menu.append(&item)?;
+                NativeRow::Check(item)
+            } else {
+                let item = MenuItem::with_id(id, &row.label, row.enabled, None);
+                menu.append(&item)?;
+                NativeRow::Text(item)
+            });
+        }
+        let observer = unsafe { ls_watch_record_menu(menu.ns_menu()) };
+        let previous = self.menu_observer.replace(observer);
+        if !previous.is_null() {
+            unsafe { ls_unwatch_record_menu(previous) }
+        }
+        self.icon.set_menu(Some(Box::new(menu)));
+        self.rows.replace(rows);
+        self.revision.set(state.revision);
+        if let Ok(mut map) = self.actions.lock() {
+            *map = actions;
+        }
+        Ok(())
+    }
+
+    pub fn update(&self, state: &State) {
+        if self.revision.get() != state.revision {
+            if let Err(e) = self.replace_menu(state) {
+                eprintln!("Не удалось обновить меню. {e:#}");
+            }
+        } else {
+            for (native, row) in self.rows.borrow().iter().zip(&state.rows) {
+                match native {
+                    NativeRow::Text(item) => item.set_text(&row.label),
+                    NativeRow::Check(item) => item.set_checked(row.checked.unwrap_or_default()),
+                    NativeRow::Separator => {}
+                }
+            }
+        }
+        self.icon
+            .set_title(state.active.then_some(state.title.as_str()));
+        let _ = self.icon.set_tooltip(Some(if state.active {
+            state.title.as_str()
+        } else {
+            "Liveshot"
+        }));
+        if self.recording.replace(state.recording) != state.recording {
+            if state.recording {
+                let _ = self.icon.set_icon(Some(self.recording_icon.clone()));
+            } else {
                 let _ = self.icon.set_icon_templated(Some(self.idle_icon.clone()));
             }
-            _ => {}
         }
-    }
-}
-
-fn recording_item_enabled(
-    stage: Option<Stage>,
-    other: Option<Stage>,
-    capture_blocked: bool,
-) -> bool {
-    match stage {
-        None => other.is_none() && !capture_blocked,
-        Some(Stage::Starting | Stage::Capturing) => true,
-        Some(Stage::Finishing { .. }) => false,
     }
 }
 
 impl Drop for TrayIcon {
     fn drop(&mut self) {
-        unsafe { ls_unwatch_record_menu(self.menu_observer) }
+        let observer = self.menu_observer.get();
+        if !observer.is_null() {
+            unsafe { ls_unwatch_record_menu(observer) }
+        }
     }
 }

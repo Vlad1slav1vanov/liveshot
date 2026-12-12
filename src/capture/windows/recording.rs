@@ -77,7 +77,7 @@ impl RecordingDisplay {
         })
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         self.validate_with(monitor_info)
     }
 
@@ -127,7 +127,7 @@ impl RecordingRegion {
     }
 
     /// Open on the capture thread after the selection window has been hidden.
-    pub fn open(self) -> Result<RecordingSource> {
+    pub fn open(self, show_cursor: bool) -> Result<RecordingSource> {
         // Wait for the compositor to present the desktop after the overlay closes.
         let status = unsafe { DwmFlush() };
         ensure!(
@@ -141,6 +141,7 @@ impl RecordingRegion {
             surface,
             screen,
             region: self,
+            show_cursor,
         })
     }
 }
@@ -149,6 +150,7 @@ pub struct RecordingSource {
     surface: Dib,
     screen: ScreenDc,
     region: RecordingRegion,
+    show_cursor: bool,
 }
 
 impl RecordingSource {
@@ -163,21 +165,33 @@ impl RecordingSource {
     fn copy_frame(&mut self, rgba: &mut Vec<u8>) -> Result<()> {
         let RecordingRegion { left, top, .. } = self.region;
         self.surface.copy_from(self.screen.0, left, top)?;
-        let mut cursor = CURSORINFO {
-            cbSize: size_of::<CURSORINFO>() as u32,
-            ..Default::default()
-        };
-        if unsafe { GetCursorInfo(&mut cursor) } == 0 {
-            return Err(io::Error::last_os_error())
-                .context("Не удалось получить положение курсора для GIF");
-        }
-        draw_cursor(self.surface.dc, &cursor, left, top)?;
+        draw_cursor(self.surface.dc, left, top, self.show_cursor, || {
+            let mut cursor = CURSORINFO {
+                cbSize: size_of::<CURSORINFO>() as u32,
+                ..Default::default()
+            };
+            if unsafe { GetCursorInfo(&mut cursor) } == 0 {
+                return Err(io::Error::last_os_error())
+                    .context("Не удалось получить положение курсора для GIF");
+            }
+            Ok(cursor)
+        })?;
         rgba.resize(self.surface.byte_len, 0);
         self.surface.read_rgba(rgba)
     }
 }
 
-fn draw_cursor(dc: HDC, cursor: &CURSORINFO, left: i32, top: i32) -> Result<()> {
+fn draw_cursor(
+    dc: HDC,
+    left: i32,
+    top: i32,
+    enabled: bool,
+    current: impl FnOnce() -> Result<CURSORINFO>,
+) -> Result<()> {
+    if !enabled {
+        return Ok(());
+    }
+    let cursor = current()?;
     if cursor.flags & CURSOR_SHOWING == 0 {
         return Ok(());
     }
@@ -361,9 +375,7 @@ mod tests {
             ptScreenPos: POINT { x: -1771, y: 1 },
             ..Default::default()
         };
-        let result = draw_cursor(surface.dc, &cursor, -1770, 0);
-        unsafe { DestroyCursor(handle) };
-        result.unwrap();
+        draw_cursor(surface.dc, -1770, 0, true, || Ok(cursor)).unwrap();
 
         let mut rgba = vec![0; surface.byte_len];
         surface.read_rgba(&mut rgba).unwrap();
@@ -371,5 +383,36 @@ mod tests {
         assert_eq!(&rgba[4 * 4..5 * 4], &[255; 4]);
         assert_eq!(&rgba[5 * 4..6 * 4], &[0, 0, 0, 255]);
         assert_eq!(&rgba[8 * 16 * 4..8 * 16 * 4 + 4], &[0, 0, 0, 255]);
+        let moved = CURSORINFO {
+            ptScreenPos: POINT { x: -1754, y: 16 },
+            ..cursor
+        };
+        let frame = |enabled, current| {
+            unsafe { assert_ne!(PatBlt(surface.dc, 0, 0, 16, 16, BLACKNESS), 0) };
+            draw_cursor(surface.dc, -1770, 0, enabled, || {
+                assert!(enabled, "a hidden cursor must not be queried");
+                Ok(current)
+            })
+            .unwrap();
+            let mut pixels = vec![0; surface.byte_len];
+            surface.read_rgba(&mut pixels).unwrap();
+            pixels
+        };
+        let motion = frame(true, moved);
+        assert_ne!(motion, rgba);
+        assert_eq!(&motion[..4], &[0, 0, 0, 255]);
+        assert_eq!(&motion[motion.len() - 8..], &[255; 8]);
+        assert_eq!(frame(true, moved), motion);
+        let background = frame(false, cursor);
+        assert!(
+            background
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 0, 255])
+        );
+        assert_eq!(frame(false, moved), background);
+        assert_eq!(frame(false, moved), background);
+        unsafe { DestroyCursor(handle) };
     }
 }

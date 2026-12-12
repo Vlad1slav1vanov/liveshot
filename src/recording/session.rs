@@ -28,11 +28,11 @@ impl Session {
     {
         Self::spawn_worker(id, move |requests| {
             let result = (|| {
-                let read_frame = open()?;
                 let directory = Settings::destination(directory)?;
                 storage::save_gif(&directory, |output| {
-                    write_frames(output, size, &requests, read_frame, || {
-                        let _ = proxy.send_event(Event::GifStarted(id));
+                    let read_frame = open()?;
+                    write_frames(output, size, &requests, read_frame, |first| {
+                        let _ = proxy.send_event(Event::GifStarted(id, first));
                     })
                 })
             })();

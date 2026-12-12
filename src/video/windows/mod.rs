@@ -1,4 +1,5 @@
 mod audio;
+mod cursorless;
 mod desktop;
 mod writer;
 use super::{
@@ -51,16 +52,28 @@ pub(super) fn clock() -> i64 {
     (i128::from(counter) * i128::from(SECOND) / i128::from(frequency)) as i64
 }
 
+enum Screen {
+    Desktop(Desktop),
+    Cursorless(cursorless::Cursorless),
+}
+
 pub(super) struct Source {
-    desktop: Desktop,
+    desktop: Screen,
     inputs: Vec<Input>,
     pub frame: Frame,
     ready: bool,
 }
 
 impl Source {
-    pub fn new(target: Target, audio: AudioSources) -> Result<Self> {
-        let (desktop, frame) = Desktop::new(target).context("Монитор записи")?;
+    pub fn new(target: Target, audio: AudioSources, show_cursor: bool) -> Result<Self> {
+        let (desktop, frame) = if show_cursor {
+            let (desktop, frame) = Desktop::new(target).context("Монитор записи")?;
+            (Screen::Desktop(desktop), frame)
+        } else {
+            let (source, frame) = cursorless::Cursorless::new(target)
+                .context("Запись без курсора недоступна. Проверьте монитор или включите «Записывать курсор» в настройках записи и повторите попытку.")?;
+            (Screen::Cursorless(source), frame)
+        };
         let mut inputs = Vec::new();
         if audio.microphone || audio.system {
             let devices: IMMDeviceEnumerator =
@@ -91,8 +104,10 @@ impl Source {
             };
             input.drain(mixer).context(name)?;
         }
-        self.desktop
-            .poll(&mut self.frame, &mut self.ready)
-            .context("Монитор записи")
+        match &mut self.desktop {
+            Screen::Desktop(desktop) => desktop.poll(&mut self.frame, &mut self.ready),
+            Screen::Cursorless(source) => source.poll(&mut self.frame),
+        }
+        .context("Монитор записи")
     }
 }

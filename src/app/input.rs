@@ -1,4 +1,5 @@
 use super::App;
+use crate::{editor::Editor, settings::ShotAction};
 use crate::{
     editor::HANDLE_RADIUS,
     model::Point,
@@ -14,6 +15,17 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
     window::CursorIcon,
 };
+
+// Motion already produced a tentative rectangle. Only release confirms it,
+// and the first confirmed selection consumes the automatic action exactly once.
+pub(super) fn release_canvas(editor: &mut Editor, point: Point) -> Option<ShotAction> {
+    editor.release(point);
+    if editor.can_export() {
+        editor.after_selection.take()
+    } else {
+        None
+    }
+}
 
 impl App {
     fn key(&mut self, el: &ActiveEventLoop, event: winit::event::KeyEvent) -> Result<()> {
@@ -39,27 +51,10 @@ impl App {
         if self.editor.is_none() {
             return self.settings_key(el, &event);
         }
-        #[cfg(any(windows, target_os = "macos"))]
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|editor| editor.gif_selection)
-        {
-            if event.logical_key == Key::Named(NamedKey::Escape) {
-                self.close();
-                return Ok(());
-            }
-            let outcome = if self.pressed {
-                KeyOutcome::Ignored
-            } else {
-                self.navigation_key(&event)
-            };
-            return self.apply_key_outcome(el, outcome);
-        }
         self.editor_key(el, &event)
     }
 
-    fn shortcut_modifier(&self) -> bool {
+    pub(super) fn shortcut_modifier(&self) -> bool {
         if cfg!(target_os = "macos") {
             self.modifiers.super_key()
         } else {
@@ -67,7 +62,7 @@ impl App {
         }
     }
 
-    fn navigation_key(&mut self, event: &winit::event::KeyEvent) -> KeyOutcome {
+    pub(super) fn navigation_key(&mut self, event: &winit::event::KeyEvent) -> KeyOutcome {
         if self.shortcut_modifier() || self.modifiers.alt_key() {
             return KeyOutcome::Ignored;
         }
@@ -84,7 +79,11 @@ impl App {
         }
     }
 
-    fn apply_key_outcome(&mut self, el: &ActiveEventLoop, outcome: KeyOutcome) -> Result<()> {
+    pub(super) fn apply_key_outcome(
+        &mut self,
+        el: &ActiveEventLoop,
+        outcome: KeyOutcome,
+    ) -> Result<()> {
         match outcome {
             KeyOutcome::Ignored | KeyOutcome::Consumed => Ok(()),
             KeyOutcome::Redraw => {
@@ -96,96 +95,22 @@ impl App {
     }
 
     fn settings_key(&mut self, el: &ActiveEventLoop, event: &winit::event::KeyEvent) -> Result<()> {
+        if self.shortcut_modifier()
+            && event.physical_key == PhysicalKey::Code(KeyCode::KeyC)
+            && self.copy_selected_path()
+        {
+            return Ok(());
+        }
         if event.logical_key == Key::Named(NamedKey::Escape) {
+            if self.ui.as_mut().is_some_and(|ui| ui.close_settings_popup()) {
+                self.redraw();
+                return Ok(());
+            }
             self.close();
             return Ok(());
         }
         let outcome = self.navigation_key(event);
         self.apply_key_outcome(el, outcome)
-    }
-
-    fn editor_key(&mut self, el: &ActiveEventLoop, event: &winit::event::KeyEvent) -> Result<()> {
-        let key = &event.logical_key;
-        let shortcut = self.shortcut_modifier();
-        let Some(editor) = &mut self.editor else {
-            return Ok(());
-        };
-        if key == &Key::Named(NamedKey::Escape) && editor.close_palette() {
-            self.redraw();
-            return Ok(());
-        }
-        if shortcut
-            && (event.physical_key == PhysicalKey::Code(KeyCode::KeyS)
-                || matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("s")))
-        {
-            return self.action(el, Action::Save);
-        }
-        let select_all = Key::Character("a".into());
-        let field_key = if shortcut && event.physical_key == PhysicalKey::Code(KeyCode::KeyA) {
-            &select_all
-        } else {
-            key
-        };
-        let typed = if shortcut {
-            None
-        } else {
-            event.text.as_deref()
-        };
-        let before = editor.input_revision();
-        if editor.hex_key(field_key, self.modifiers, typed) {
-            if editor.input_revision() != before {
-                self.redraw();
-            }
-            return Ok(());
-        }
-
-        if !self.pressed && !editor.typing() {
-            let outcome = self.navigation_key(event);
-            if outcome != KeyOutcome::Ignored {
-                return self.apply_key_outcome(el, outcome);
-            }
-        }
-        let Some(editor) = &mut self.editor else {
-            return Ok(());
-        };
-
-        let before = editor.input_revision();
-        let mut changed = true;
-        match key {
-            Key::Character(c)
-                if shortcut
-                    && (c.eq_ignore_ascii_case("z")
-                        || event.physical_key == PhysicalKey::Code(KeyCode::KeyZ)) =>
-            {
-                if !editor.can_undo() {
-                    return Ok(());
-                }
-                editor.undo();
-            }
-            Key::Named(NamedKey::Escape) if editor.typing() => {
-                editor.cancel_draft();
-            }
-            Key::Named(NamedKey::Escape) => {
-                self.close();
-                return Ok(());
-            }
-            Key::Named(NamedKey::Enter) if editor.typing() => editor.finish(),
-            _ => {
-                if !editor.text_key(field_key, self.modifiers) {
-                    let Some(text) = typed.filter(|text| !text.is_empty() && editor.typing())
-                    else {
-                        return Ok(());
-                    };
-                    editor.insert_text(text);
-                }
-                changed = editor.input_revision() != before;
-            }
-        }
-
-        if changed {
-            self.redraw();
-        }
-        Ok(())
     }
 
     pub(super) fn window_input(&mut self, el: &ActiveEventLoop, event: WindowEvent) -> Result<()> {
@@ -206,7 +131,19 @@ impl App {
                 self.redraw();
             }
             WindowEvent::RedrawRequested => self.draw()?,
-            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.modifiers = m.state();
+                self.update_binding_preview();
+            }
+            WindowEvent::Focused(true) if self.editor.is_none() => {
+                ui.refresh_preferences();
+                self.redraw();
+            }
+            WindowEvent::MouseWheel { delta, .. } if self.editor.is_none() => {
+                ui.scroll_settings(delta);
+                self.redraw();
+            }
+            WindowEvent::ThemeChanged(_) => self.redraw(),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
@@ -229,6 +166,9 @@ impl App {
                 ui.pointer_left();
                 ui.canvas_active(false);
                 self.modifiers = Default::default();
+                if self.shortcut_edit.is_some() {
+                    self.cancel_binding();
+                }
                 if std::mem::take(&mut self.pressed)
                     && let Some(editor) = &mut self.editor
                 {
@@ -326,6 +266,7 @@ impl App {
             let view = ui.view(editor);
             let point = view.image(self.pointer);
             let had_selection = editor.rect.is_some();
+            let mut automatic = None;
 
             let kind = if state == ElementState::Pressed {
                 editor.press(
@@ -336,7 +277,7 @@ impl App {
                 ui.canvas_active(true);
                 Some(InputKind::Press)
             } else if self.pressed {
-                editor.release(point);
+                automatic = release_canvas(editor, point);
                 self.pressed = false;
                 ui.canvas_active(false);
                 Some(InputKind::Release)
@@ -350,7 +291,9 @@ impl App {
                 trace.input(time, kind, point, false);
             }
 
-            if had_selection || editor.rect.is_some() {
+            if let Some(action) = automatic {
+                self.after_selection(el, action)?;
+            } else if had_selection || editor.rect.is_some() {
                 self.redraw();
             }
         }

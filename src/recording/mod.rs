@@ -29,15 +29,14 @@ fn write_frames(
     (width, height): (u32, u32),
     stop: &Receiver<Instant>,
     mut read_frame: impl FnMut(&mut Vec<u8>) -> Result<bool>,
-    started: impl FnOnce(),
+    started: impl FnOnce(Instant),
 ) -> Result<()> {
     let mut gif = gif::GifEncoder::new(output, width, height)?;
     let mut pixels = Vec::new();
     let deadline = Instant::now() + FIRST_FRAME_TIMEOUT;
     let first = loop {
-        let sampled_at = Instant::now();
         if read_frame(&mut pixels)? {
-            break sampled_at;
+            break Instant::now();
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         anyhow::ensure!(
@@ -47,7 +46,7 @@ fn write_frames(
         std::thread::sleep(FIRST_FRAME_POLL_INTERVAL.min(remaining));
     };
     gif.push_frame(&mut pixels, Duration::ZERO)?;
-    started();
+    started(first);
 
     let mut captured_at = first;
     let stopped_at = loop {
@@ -121,7 +120,7 @@ mod tests {
                     frames += 1;
                     Ok(true)
                 },
-                || {},
+                |_| {},
             )
         })
         .unwrap();
@@ -149,7 +148,7 @@ mod tests {
                     pixels.extend_from_slice(&[0, 0, 0, 255]);
                     Ok(true)
                 },
-                || {},
+                |_| {},
             )
         })
         .unwrap_err();
@@ -168,7 +167,7 @@ mod tests {
                     pixels.extend_from_slice(&[0, 0, 0, 255]);
                     Ok(true)
                 },
-                || {},
+                |_| {},
             )
         })
         .unwrap();
@@ -189,6 +188,7 @@ mod tests {
         let mut bytes = Vec::new();
         let mut polls = 0;
         let started = Cell::new(false);
+        let accepted = Cell::new(None);
         write_frames(
             &mut bytes,
             (1, 1),
@@ -200,9 +200,13 @@ mod tests {
                     return Ok(false);
                 }
                 pixels.extend_from_slice(&[255, 0, 0, 255]);
+                accepted.set(Some(Instant::now()));
                 Ok(true)
             },
-            || started.set(true),
+            |first| {
+                assert!(first >= accepted.get().unwrap());
+                started.set(true);
+            },
         )
         .unwrap();
 
@@ -238,7 +242,7 @@ mod tests {
                 stop.send(Instant::now())?;
                 Ok(true)
             },
-            || started.set(Some(Instant::now())),
+            |first| started.set(Some(first)),
         )
         .unwrap();
 
@@ -273,7 +277,7 @@ mod tests {
                 stop.send(stopped_at)?;
                 anyhow::bail!("Исходный дисплей отключён");
             },
-            || {},
+            |_| {},
         )
         .unwrap();
         let mut gif = ::gif::Decoder::new(bytes.as_slice()).unwrap();

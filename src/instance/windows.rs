@@ -104,11 +104,18 @@ pub struct Instance {
 }
 
 impl Instance {
-    pub fn acquire(command: Command, proxy: EventLoopProxy<Event>) -> Result<Option<Self>> {
+    pub fn acquire(
+        command: Command,
+        proxy: EventLoopProxy<Event>,
+        background: bool,
+    ) -> Result<Option<Self>> {
         // Creating the first named event elects one owner atomically within the logon session.
         let names = event_names()?;
         let (settings, existed) = event(Some(&names[0]))?;
         if existed {
+            if background {
+                return Ok(None);
+            }
             let index = ACTIONS
                 .iter()
                 .position(|&action| action == command)

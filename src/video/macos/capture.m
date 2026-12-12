@@ -138,7 +138,7 @@ int64_t ls_host_time(void) { return ticks(CMClockGetTime(CMClockGetHostTimeClock
 
 // Synchronous entry points are called only by the recording worker. The capture
 // queue retains at most one video frame, and the worker owns each drained batch.
-char *ls_capture_open(uint32_t displayID, bool system, bool mic, void **out, uint32_t *width,
+char *ls_capture_open(uint32_t displayID, bool system, bool mic, bool cursor, void **out, uint32_t *width,
                       uint32_t *height) {
     @autoreleasepool {
         if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess())
@@ -149,7 +149,7 @@ char *ls_capture_open(uint32_t displayID, bool system, bool mic, void **out, uin
         __block NSError *error;
         [SCShareableContent
             getShareableContentExcludingDesktopWindows:NO
-                                   onScreenWindowsOnly:YES
+                                   onScreenWindowsOnly:NO
                                      completionHandler:^(SCShareableContent *value, NSError *e) {
                                          content = value;
                                          error = e;
@@ -165,16 +165,19 @@ char *ls_capture_open(uint32_t displayID, bool system, bool mic, void **out, uin
             }
         if (!display)
             return message(error.localizedDescription ?: @"Монитор записи отключён");
-        NSMutableArray *excluded = [NSMutableArray array];
-        for (SCWindow *w in content.windows)
-            if (w.owningApplication.processID == NSProcessInfo.processInfo.processIdentifier &&
-                ([w.title isEqualToString:@"Liveshot · Область"] || [w.title isEqualToString:@"Liveshot"]))
-                [excluded addObject:w];
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:excluded];
+        // The border is created after the first frame and a disconnected
+        // monitor may move existing controls. Exclude our process throughout.
+        NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray array];
+        for (SCRunningApplication *app in content.applications)
+            if (app.processID == NSProcessInfo.processInfo.processIdentifier)
+                [excluded addObject:app];
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
+                                                    excludingApplications:excluded
+                                                         exceptingWindows:@[]];
         SCStreamConfiguration *config = [SCStreamConfiguration new];
         config.width = lround(filter.contentRect.size.width * filter.pointPixelScale);
         config.height = lround(filter.contentRect.size.height * filter.pointPixelScale);
-        config.showsCursor = YES;
+        config.showsCursor = cursor;
         config.pixelFormat = kCVPixelFormatType_32BGRA;
         config.colorSpaceName = kCGColorSpaceITUR_709;
         config.minimumFrameInterval = CMTimeMake(1, 30);

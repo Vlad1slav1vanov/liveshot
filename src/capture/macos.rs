@@ -35,10 +35,6 @@ pub(super) fn display_at_cursor() -> Result<u32> {
     Ok(ids[0])
 }
 
-pub fn capture() -> Result<Capture> {
-    capture_display(display_at_cursor()?)
-}
-
 pub(super) fn capture_display(id: u32) -> Result<Capture> {
     ensure!(
         objc2::available!(macos = 14.0),

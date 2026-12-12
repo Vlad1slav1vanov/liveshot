@@ -12,6 +12,69 @@ fn editor() -> Editor {
 }
 
 #[test]
+fn keyboard_geometry_is_in_source_pixels_and_does_not_trigger_a_quick_action() {
+    let mut editor = editor();
+    editor.after_selection = Some(crate::settings::ShotAction::Copy);
+    let plain = ModifiersState::empty();
+    assert!(editor.selection_key(NamedKey::Enter, plain));
+    assert_eq!(editor.after_selection, None);
+    assert_eq!(editor.rect, IntRect::from_xywh(0, 0, 700, 500));
+    assert!(!editor.selection_key(NamedKey::ArrowUp, plain));
+    assert!(editor.selection_key(NamedKey::ArrowLeft, ModifiersState::SHIFT));
+    assert!(editor.selection_key(NamedKey::ArrowUp, ModifiersState::SHIFT));
+    assert!(editor.selection_key(NamedKey::ArrowDown, ModifiersState::ALT));
+    assert!(editor.selection_key(NamedKey::ArrowRight, ModifiersState::ALT));
+    assert!(editor.selection_key(NamedKey::ArrowLeft, plain));
+    assert!(editor.selection_key(NamedKey::ArrowDown, plain));
+    assert_eq!(editor.rect, IntRect::from_xywh(0, 2, 698, 498));
+    editor.press(Point::new(30., 50.), 6.);
+    assert!(!editor.can_export());
+    assert!(!editor.selection_key(NamedKey::ArrowRight, plain));
+    editor.release(Point::new(30., 50.));
+    assert!(editor.can_export());
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn recording_modes_share_the_last_region_without_mutating_the_annotation_history() {
+    use CaptureMode::*;
+    let mut editor = editor();
+    editor.after_selection = Some(crate::settings::ShotAction::Save);
+    editor.set_mode(Gif);
+    editor.set_mode(Snapshot);
+    assert_eq!(editor.after_selection, None);
+    editor.press(Point::new(20., 20.), 6.);
+    editor.release(Point::new(620., 420.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    editor.press(Point::new(60., 80.), 6.);
+    editor.release(Point::new(70., 90.));
+    editor.apply(EditAction::Tool(Tool::Text));
+    editor.press(Point::new(55., 60.), 6.);
+    editor.release(Point::new(55., 60.));
+    editor.insert_text("Тест");
+    editor.apply(EditAction::Mode(Gif));
+    assert!(!editor.can_export());
+    assert!(editor.can_start(Gif));
+    editor.press(Point::new(620., 420.), 6.);
+    editor.motion(Point::new(621., 421.));
+    assert!(!editor.can_start(Gif));
+    editor.release(Point::new(621., 421.));
+    editor.apply(EditAction::Mode(Video));
+    assert_eq!(editor.rect, IntRect::from_xywh(20, 20, 601, 401));
+    assert!(editor.can_start(Video));
+    assert!(!editor.can_start(Gif));
+    editor.press(Point::new(70., 80.), 6.);
+    editor.release(Point::new(74., 85.));
+    editor.apply(EditAction::Mode(Snapshot));
+    assert_eq!(editor.rect, IntRect::from_xywh(24, 25, 601, 401));
+    assert_eq!(editor.tool, Tool::Text);
+    assert_eq!(editor.marks.len(), 2);
+    assert!(matches!(&editor.marks[1].shape, Shape::Text(_, text) if text=="Тест"));
+    editor.undo();
+    assert!(matches!(&editor.marks[0].shape, Shape::Pen(points) if points[0]==Point::new(60.,80.)));
+}
+
+#[test]
 fn text_input_revision_changes_only_when_the_field_changes() {
     let mut e = editor();
     e.rect = IntRect::from_xywh(0, 0, 700, 500);
@@ -223,7 +286,7 @@ fn switching_tools_commits_the_draft_and_keeps_its_style() {
 
     editor.apply(EditAction::Color);
     editor.choose_preset(1);
-    editor.apply(EditAction::Width);
+    editor.apply(EditAction::SetWidth(5));
     editor.apply(EditAction::Tool(Tool::Text));
     editor.press(Point::new(10., 10.), 4.);
     editor.insert_text("Текст");
@@ -231,7 +294,7 @@ fn switching_tools_commits_the_draft_and_keeps_its_style() {
     editor.apply(EditAction::Tool(Tool::Pen));
     editor.apply(EditAction::Color);
     editor.choose_preset(2);
-    editor.apply(EditAction::Width);
+    editor.apply(EditAction::SetWidth(8));
 
     let [caption] = editor.marks.as_slice() else {
         panic!("expected one committed caption")

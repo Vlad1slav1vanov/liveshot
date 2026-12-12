@@ -13,7 +13,9 @@ pub(super) enum Group {
     Settings,
     Tabs,
     Tools,
+    Modes,
     Output,
+    Popup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +82,7 @@ pub(super) struct Interaction {
     keyboard: bool,
     canvas_active: bool,
     animations: Vec<Hover>,
+    reduced_motion: bool,
 }
 
 struct Hover {
@@ -98,6 +101,13 @@ impl Hover {
 }
 
 impl Interaction {
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.reduced_motion = enabled;
+        if enabled {
+            self.animations.clear();
+        }
+    }
+
     pub fn sync_hover(&mut self, target: Option<Target>, now: Instant) {
         let action = target
             .filter(|target| !self.canvas_active && target.enabled && target.group.is_some())
@@ -107,7 +117,9 @@ impl Interaction {
         }
 
         for (target, to) in [(self.hovered, 0), (action, 255)] {
-            if let Some(action) = target {
+            if let Some(action) = target
+                && !self.reduced_motion
+            {
                 let from = self.hover_level(action, now);
                 self.animations.retain(|hover| hover.action != action);
                 self.animations.push(Hover {
@@ -132,6 +144,7 @@ impl Interaction {
     }
 
     pub fn keyboard_focus(&mut self, action: Option<Action>) {
+        self.cancel_press();
         self.focus = action;
         self.keyboard = true;
     }
@@ -202,6 +215,19 @@ impl Interaction {
             None => Press::Canvas,
             Some(target) if !target.enabled || target.action == Action::PanelBackground => {
                 Press::Control
+            }
+            Some(target)
+                if matches!(
+                    target.action,
+                    Action::Palette(
+                        super::PaletteAction::Hex
+                            | super::PaletteAction::Shade
+                            | super::PaletteAction::Hue
+                    )
+                ) =>
+            {
+                self.focus = Some(target.action);
+                Press::Position(target.action)
             }
             Some(target) if target.group.is_some() => {
                 self.pressed = Some(target.action);
@@ -284,11 +310,39 @@ pub(super) fn editor_key(
             .map(|target| target.action)
     };
 
+    if buttons(Group::Popup).next().is_some() {
+        return match key {
+            NamedKey::Tab
+            | NamedKey::ArrowUp
+            | NamedKey::ArrowDown
+            | NamedKey::ArrowLeft
+            | NamedKey::ArrowRight => {
+                let reverse = match key {
+                    NamedKey::Tab => backwards,
+                    NamedKey::ArrowUp | NamedKey::ArrowLeft => true,
+                    _ => false,
+                };
+                state.keyboard_focus(step(buttons(Group::Popup), state.focus, reverse));
+                KeyOutcome::Redraw
+            }
+            NamedKey::Enter | NamedKey::Space => KeyOutcome::activate(
+                current
+                    .filter(|target| !repeat && target.group == Some(Group::Popup))
+                    .map(|target| target.action),
+            ),
+            _ => KeyOutcome::Ignored,
+        };
+    }
     match key {
         NamedKey::Tab => {
-            let groups = [None, Some(Group::Tools), Some(Group::Output)]
-                .into_iter()
-                .filter(|group| group.is_none_or(|group| buttons(group).next().is_some()));
+            let groups = [
+                None,
+                Some(Group::Tools),
+                Some(Group::Modes),
+                Some(Group::Output),
+            ]
+            .into_iter()
+            .filter(|group| group.is_none_or(|group| buttons(group).next().is_some()));
             let next = step(groups, Some(group), backwards)
                 .flatten()
                 .and_then(|group| step(buttons(group), None, backwards));
@@ -303,9 +357,11 @@ pub(super) fn editor_key(
             ));
             KeyOutcome::Redraw
         }
-        NamedKey::ArrowLeft | NamedKey::ArrowRight if group == Some(Group::Output) => {
+        NamedKey::ArrowLeft | NamedKey::ArrowRight
+            if matches!(group, Some(Group::Output | Group::Modes)) =>
+        {
             state.keyboard_focus(step(
-                buttons(Group::Output),
+                buttons(group.unwrap_or(Group::Output)),
                 state.focus,
                 key == NamedKey::ArrowLeft,
             ));
@@ -321,6 +377,23 @@ pub(super) fn editor_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduced_motion_changes_hover_immediately_but_preserves_the_tooltip_delay() {
+        let now = Instant::now();
+        let target = Target::button(
+            Rect::from_xywh(0., 0., 36., 36.).unwrap(),
+            Action::Save,
+            Group::Output,
+            true,
+        );
+        let mut state = Interaction::default();
+        state.set_reduced_motion(true);
+        state.pointer_moved(Some(target), now, true);
+        assert_eq!(state.visual(target, now).hover, 255);
+        assert_eq!(state.next_update(now, true), Some(now + HOVER_DELAY));
+        assert_eq!(state.next_update(now + HOVER_DELAY, true), None);
+    }
 
     #[test]
     fn keyboard_outcomes_distinguish_navigation_activation_and_repeats() {

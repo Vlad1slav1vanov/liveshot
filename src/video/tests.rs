@@ -1,6 +1,66 @@
 use super::*;
 use std::fs;
 
+#[test]
+fn cancelling_before_or_during_the_first_frame_leaves_no_file() {
+    let temp = tempfile::tempdir().unwrap();
+    for early in [true, false] {
+        let (stop, commands) = mpsc::channel();
+        if early {
+            stop.send(Instant::now()).unwrap();
+        }
+        let error = storage::save_video(temp.path(), |path| {
+            fs::write(path, b"partial")?;
+            wait_for_picture(&commands, Instant::now() + Duration::from_secs(1), || {
+                assert!(!early);
+                stop.send(Instant::now())?;
+                Ok(true)
+            })
+        })
+        .unwrap_err();
+        assert!(error.is::<Cancelled>());
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn first_frame_timeout_and_source_error_do_not_start_the_clock() {
+    let (_stop, commands) = mpsc::channel();
+    let timeout = wait_for_picture(&commands, Instant::now(), || Ok(false)).unwrap_err();
+    assert!(timeout.to_string().contains("первый кадр"));
+    let error = wait_for_picture(&commands, Instant::now(), || {
+        anyhow::bail!("Микрофон недоступен")
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "Микрофон недоступен");
+    let mut accepted = None;
+    let first = wait_for_picture(&commands, Instant::now() + Duration::from_secs(1), || {
+        accepted = Some(Instant::now());
+        Ok(true)
+    })
+    .unwrap();
+    assert!(first >= accepted.unwrap());
+}
+
+#[test]
+fn preview_uses_encoded_size_opaque_rgb_and_bounded_dimensions() {
+    let mut frame = frame::Frame::new(IntSize::from_wh(601, 401).unwrap(), None).unwrap();
+    assert_eq!((frame.size.width(), frame.size.height()), (602, 402));
+    for pixel in frame.pixels.as_chunks_mut::<4>().0 {
+        pixel.copy_from_slice(&[0x21, 0x32, 0xc0, 0]);
+    }
+    let preview = preview_frame(&frame).unwrap();
+    assert_eq!((preview.width(), preview.height()), (135, 90));
+    assert!(
+        preview
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [0xc0, 0x32, 0x21, 255])
+    );
+}
+
 fn outputs() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = std::env::var_os("LIVESHOT_VIDEO_TEST_OUTPUT")
@@ -77,7 +137,7 @@ fn native_encoder_writes_h264_and_optional_aac_with_known_frames() {
 fn live_display_and_region_in_each_audio_mode() {
     let (_temp, dir) = outputs();
     let display = Target::at_cursor().unwrap().display;
-    for region in [false, true] {
+    for (region, show_cursor) in [(false, true), (true, true), (false, false), (true, false)] {
         for microphone in [false, true] {
             for system in [false, true] {
                 let target = Target {
@@ -89,13 +149,14 @@ fn live_display_and_region_in_each_audio_mode() {
                     selection: region.then(|| IntRect::from_xywh(0, 0, 601, 401).unwrap()),
                 };
                 let (stop, rx) = mpsc::channel();
-                let (path, reason) = storage::save_video(&dir, |path| {
+                let (path, (reason, preview)) = storage::save_video(&dir, |path| {
                     record(
                         target,
                         AudioSources { microphone, system },
+                        show_cursor,
                         path,
                         &rx,
-                        || {
+                        |_| {
                             thread::spawn(move || {
                                 thread::sleep(Duration::from_secs(2));
                                 let _ = stop.send(Instant::now());
@@ -105,8 +166,13 @@ fn live_display_and_region_in_each_audio_mode() {
                 })
                 .unwrap();
                 assert!(reason.is_none(), "{reason:?}");
+                let preview = preview.unwrap();
+                assert!(preview.duration >= Duration::from_secs(2));
+                if region {
+                    assert_eq!(preview.size, (602, 402));
+                }
                 eprintln!(
-                    "live region={region} microphone={microphone} system={system} {}",
+                    "live region={region} cursor={show_cursor} microphone={microphone} system={system} {}",
                     path.display()
                 );
             }
@@ -128,11 +194,9 @@ fn old_worker_result_cannot_take_a_retried_session_and_stops_are_coalesced() {
     );
     assert!(active.take_if(|session| session.id == 1).is_none());
     let session = active.as_mut().unwrap();
-    session.stop(false);
-    session.stop(false);
-    session.stop(true);
-    session.stage.started();
-    assert!(session.stage.exit_requested());
+    session.stop();
+    session.stop();
+    session.stop();
     active.take_if(|session| session.id == 2).unwrap().join();
     assert!(results.recv().unwrap());
 }

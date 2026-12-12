@@ -11,7 +11,6 @@ mod controls;
 mod editor;
 mod fonts;
 mod icons;
-#[cfg(any(target_os = "linux", windows))]
 mod instance;
 mod model;
 #[cfg(target_os = "linux")]
@@ -42,8 +41,12 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
+    #[cfg(windows)]
+    if arg.as_deref() == Some("--background") {
+        return app::run(None, true);
+    }
     let initial = arg.as_deref().map(Command::parse).transpose()?;
-    app::run(initial)
+    app::run(initial, false)
 }
 
 fn main() {

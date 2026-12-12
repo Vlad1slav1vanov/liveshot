@@ -11,6 +11,7 @@ pub(super) struct PaletteLayout {
     pub bounds: Rect,
     pub hex: Field,
     pub focused: bool,
+    pub focus_target: Option<Action>,
     shades: Rect,
     hues: Rect,
     presets: [Option<Rect>; PALETTE.len()],
@@ -27,21 +28,32 @@ impl PaletteLayout {
         anchor: Rect,
         window: IntRect,
         scale: f32,
+        occupied: &[Rect],
     ) -> Option<Self> {
-        let w = window.width() as f32;
-        let h = window.height() as f32;
-        let scale = scale.min(w / 245.).min(h / 215.);
+        let scale = scale
+            .min(window.width() as f32 / 245.)
+            .min(window.height() as f32 / 242.);
         let width = (232. * scale).round();
-        let height = (201. * scale).round();
-        let gap = 7. * scale;
-        let x = if anchor.left() >= width + gap {
-            anchor.left() - width - gap
-        } else {
-            anchor.right() + gap
-        }
-        .clamp(0., w - width)
-        .round();
-        let y = anchor.top().min(h - height).max(0.).round();
+        let gap = 14. * scale;
+        // Prefer a broad gradient. On a short display keep the preset buttons
+        // and HEX field intact, then collapse the gradient into the first row.
+        let (bounds, compact) = [false, true].into_iter().find_map(|compact| {
+            let height = (if compact { 132. } else { 224. } * scale).round();
+            super::place(
+                window.to_rect(),
+                (width, height),
+                &[
+                    (anchor.right() + gap, anchor.top()),
+                    (anchor.left() - width - gap, anchor.top()),
+                    (anchor.right() + gap, anchor.bottom() - height),
+                    (anchor.left() - width - gap, anchor.bottom() - height),
+                ],
+                occupied,
+                3. * scale,
+            )
+            .map(|bounds| (bounds, compact))
+        })?;
+        let (x, y) = (bounds.left(), bounds.top());
         let part = |left: f32, top: f32, width: f32, height: f32| {
             Rect::from_xywh(
                 (x + left * scale).round(),
@@ -50,12 +62,21 @@ impl PaletteLayout {
                 (height * scale).round(),
             )
         };
-        let field = part(10., 163., 212., 28.)?;
+        let (shades, hues, presets_top) = if compact {
+            (part(10., 10., 132., 32.)?, part(150., 10., 72., 32.)?, 50.)
+        } else {
+            (
+                part(10., 10., 212., 100.)?,
+                part(10., 119., 212., 12.)?,
+                141.,
+            )
+        };
+        let field = part(10., presets_top + 40., 212., 32.)?;
         Some(Self {
-            bounds: Rect::from_xywh(x, y, width, height)?,
-            shades: part(10., 10., 212., 100.)?,
-            hues: part(10., 119., 212., 12.)?,
-            presets: std::array::from_fn(|i| part(10. + i as f32 * 36., 139., 32., 17.)),
+            bounds,
+            shades,
+            hues,
+            presets: std::array::from_fn(|i| part(10. + i as f32 * 36., presets_top, 32., 32.)),
             hex: Field::new(
                 field,
                 &palette.hex,
@@ -64,6 +85,7 @@ impl PaletteLayout {
                 palette.invalid,
             ),
             focused: palette.edit.is_some(),
+            focus_target: None,
             hue: palette.hue,
             saturation: palette.saturation,
             value: palette.value,
@@ -86,15 +108,22 @@ impl PaletteLayout {
                     .enumerate()
                     .filter_map(|(i, rect)| Some(((*rect)?, PaletteAction::Preset(i)))),
             )
-            .map(|(bounds, action)| super::Target::pointer(bounds, Action::Palette(action)))
+            .map(|(bounds, action)| {
+                if action == PaletteAction::Background {
+                    super::Target::pointer(bounds, Action::Palette(action))
+                } else {
+                    super::Target::button(
+                        bounds,
+                        Action::Palette(action),
+                        super::Group::Popup,
+                        true,
+                    )
+                }
+            })
     }
 
-    pub(super) fn paint(&self, patch: &mut Patch<'_>, fonts: &mut Fonts) {
-        patch.fill(Some(self.bounds), Color::from_rgba8(82, 98, 116, 255));
-        patch.fill(
-            self.bounds.inset(1., 1.),
-            Color::from_rgba8(29, 37, 46, 255),
-        );
+    pub(super) fn paint(&self, patch: &mut Patch<'_>, fonts: &mut Fonts, scale: f32, dark: bool) {
+        super::paint_panel(patch, self.bounds, scale, dark);
         let pure = hue_rgb(self.hue);
         patch.gradient(self.shades, |x, y| shade_rgb(pure, x, 1. - y));
         patch.gradient(self.hues, |x, _| shade_rgb(hue_rgb(x), 1., 1.));
@@ -126,6 +155,11 @@ impl PaletteLayout {
         }
         if patch.intersects(self.hex.bounds) {
             self.hex.paint(patch, fonts);
+        }
+        if let Some(target) = self.hits().find(|t| Some(t.action) == self.focus_target)
+            && let Some(r) = target.bounds.outset(2. * scale, 2. * scale)
+        {
+            super::buttons::focus_ring(patch, r, scale, dark);
         }
     }
 }

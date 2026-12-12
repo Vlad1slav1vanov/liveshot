@@ -7,7 +7,11 @@ pub enum Command {
     Full,
     #[cfg(windows)]
     PickColor,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
+    AreaEdit,
+    #[cfg(any(windows, target_os = "macos"))]
+    VideoArea,
+    #[cfg(any(windows, target_os = "macos"))]
     Gif,
     #[cfg(any(windows, target_os = "macos"))]
     StopGif,
@@ -17,6 +21,8 @@ pub enum Command {
     StopVideo,
     #[cfg(any(windows, target_os = "macos"))]
     ToggleAudio(crate::settings::AudioInput),
+    #[cfg(any(windows, target_os = "macos"))]
+    ShowResult,
     Settings,
     Quit,
 }

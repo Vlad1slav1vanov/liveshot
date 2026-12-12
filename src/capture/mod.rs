@@ -7,10 +7,6 @@ mod macos;
 pub(crate) fn mac_display_at_cursor() -> Result<u32> {
     macos::display_at_cursor()
 }
-#[cfg(target_os = "macos")]
-pub(crate) fn mac_capture_display(id: u32) -> Result<Capture> {
-    macos::capture_display(id)
-}
 #[cfg(target_os = "linux")]
 pub mod wayland;
 #[cfg(target_os = "windows")]
@@ -23,11 +19,12 @@ pub(crate) use windows::{PickerDesktop, capture_picker_desktop, physical_cursor}
 #[cfg(target_os = "windows")]
 pub use windows::{RecordingDisplay, RecordingRegion};
 
-#[cfg(target_os = "windows")]
-pub fn prepare_recording() -> impl FnOnce() -> Result<Capture> + Send + 'static {
-    let display = RecordingDisplay::at_cursor();
-    move || display?.capture()
-}
+#[cfg(windows)]
+pub(crate) type Monitor = RecordingDisplay;
+#[cfg(target_os = "macos")]
+pub(crate) type Monitor = u32;
+#[cfg(target_os = "linux")]
+pub(crate) type Monitor = ();
 
 #[cfg(target_os = "linux")]
 pub fn is_wayland() -> bool {
@@ -43,15 +40,17 @@ pub fn is_wayland() -> bool {
 pub fn prepare(
     el: &winit::event_loop::ActiveEventLoop,
     command: Command,
+    source: Option<Result<Monitor>>,
 ) -> impl FnOnce() -> Result<Option<Capture>> + Send + 'static {
     #[cfg(target_os = "windows")]
     {
         let _ = (el, command);
-        let monitor = RecordingDisplay::at_cursor();
+        let monitor = source.unwrap_or_else(RecordingDisplay::at_cursor);
         move || monitor?.capture().map(Some)
     }
     #[cfg(target_os = "linux")]
     {
+        let _ = source;
         let portal = is_wayland();
         let size = if portal && command == Command::Full {
             let mut monitors = el.available_monitors();
@@ -74,6 +73,7 @@ pub fn prepare(
     #[cfg(target_os = "macos")]
     {
         let _ = (el, command);
-        || macos::capture().map(Some)
+        let id = source.unwrap_or_else(mac_display_at_cursor);
+        move || macos::capture_display(id?).map(Some)
     }
 }

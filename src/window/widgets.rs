@@ -1,12 +1,7 @@
-use super::WindowUi;
-use crate::model::Point;
 use tiny_skia::{Color, LineJoin, Paint, PathBuilder, Pixmap, PixmapMut, Rect, Stroke, Transform};
 use winit::window::{CustomCursor, CustomCursorSource};
 
 pub(super) const LIGHT: [u8; 3] = [238, 242, 246];
-pub(super) const INK: [u8; 3] = [28, 35, 42];
-pub(super) const ACCENT: [u8; 3] = [32, 100, 154];
-
 pub(super) fn pipette() -> Option<CustomCursorSource> {
     let mut image = Pixmap::new(24, 24)?;
     let mut outline = PathBuilder::new();
@@ -75,23 +70,4 @@ pub(super) fn fill_rect(canvas: &mut PixmapMut<'_>, rect: Rect, color: Color) {
     };
     paint.set_color(color);
     canvas.fill_rect(rect, &paint, Transform::identity(), None);
-}
-
-impl WindowUi {
-    pub(super) fn label(&mut self, x: f32, y: f32, text: &str, size: f32, color: [u8; 3]) {
-        let s = self.scale();
-        self.fonts.draw(
-            &mut self.canvas.as_mut(),
-            Point::new(x * s, y * s),
-            text,
-            size * s,
-            color,
-        );
-    }
-
-    pub(super) fn fill(&mut self, rect: Option<Rect>, color: Color) {
-        if let Some(rect) = rect {
-            fill_rect(&mut self.canvas.as_mut(), rect, color);
-        }
-    }
 }

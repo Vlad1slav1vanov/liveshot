@@ -22,7 +22,7 @@ use crate::{
 use std::sync::atomic::{AtomicU64, Ordering};
 use tiny_skia::{IntRect, Pixmap, PixmapMut, Rect, Transform};
 use winit::{
-    keyboard::{Key, ModifiersState},
+    keyboard::{Key, ModifiersState, NamedKey},
     window::CursorIcon,
 };
 
@@ -42,22 +42,39 @@ pub(crate) fn take_draft_raster_time() -> std::time::Duration {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureMode {
+    Snapshot,
+    #[cfg(any(windows, target_os = "macos"))]
+    Gif,
+    #[cfg(any(windows, target_os = "macos"))]
+    Video,
+}
+
+pub const STROKE_WIDTHS: [u8; 4] = [2, 3, 5, 8];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditAction {
+    #[cfg(any(windows, target_os = "macos"))]
+    Mode(CaptureMode),
     Tool(Tool),
     Undo,
     Color,
     Width,
+    SetWidth(u8),
 }
 
 pub struct Editor {
     pub frame: Capture,
     pub rect: Option<IntRect>,
     #[cfg(any(windows, target_os = "macos"))]
-    pub(crate) gif_selection: bool,
+    pub(crate) audio: crate::settings::AudioSources,
+    pub mode: CaptureMode,
+    pub after_selection: Option<crate::settings::ShotAction>,
     selection_confirmed: bool,
     pub tool: Tool,
     color: [u8; 3],
     pub(crate) palette: Option<Palette>,
+    pub(crate) choosing_width: bool,
     pub width: f32,
     marks: Vec<Mark>,
     committed_revision: u64,
@@ -81,11 +98,14 @@ impl Editor {
             frame,
             rect,
             #[cfg(any(windows, target_os = "macos"))]
-            gif_selection: false,
+            audio: Default::default(),
+            mode: CaptureMode::Snapshot,
+            after_selection: None,
             selection_confirmed: rect.is_some(),
             tool: Tool::Select,
             color: PALETTE[0],
             palette: None,
+            choosing_width: false,
             width: 3.,
             marks: vec![],
             committed_revision: next_preview_revision(),
@@ -99,10 +119,19 @@ impl Editor {
     }
 
     pub fn apply(&mut self, action: EditAction) {
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.mode != CaptureMode::Snapshot && !matches!(action, EditAction::Mode(_)) {
+            return;
+        }
+        if action != EditAction::Width {
+            self.choosing_width = false;
+        }
         if action != EditAction::Color {
-            self.close_palette();
+            self.palette = None;
         }
         match action {
+            #[cfg(any(windows, target_os = "macos"))]
+            EditAction::Mode(mode) => self.set_mode(mode),
             EditAction::Tool(tool) => {
                 self.finish();
                 self.tool = if self.tool == tool {
@@ -119,14 +148,88 @@ impl Editor {
                 }
             }
             EditAction::Width => {
-                self.width = match self.width as u32 {
-                    2 => 3.,
-                    3 => 5.,
-                    5 => 8.,
-                    _ => 2.,
-                };
+                self.finish();
+                self.choosing_width = !self.choosing_width;
+            }
+            EditAction::SetWidth(width) => {
+                if STROKE_WIDTHS.contains(&width) {
+                    self.width = f32::from(width);
+                }
             }
         }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    pub fn set_mode(&mut self, mode: CaptureMode) {
+        if self.mode != mode && self.gesture.is_none() {
+            self.finish();
+            self.close_palette();
+            self.mode = mode;
+            self.after_selection = None;
+        }
+    }
+
+    pub fn can_export(&self) -> bool {
+        self.can_start(CaptureMode::Snapshot)
+    }
+
+    pub fn can_start(&self, mode: CaptureMode) -> bool {
+        self.mode == mode
+            && self.selection_confirmed
+            && self.rect.is_some()
+            && self.gesture.is_none()
+    }
+
+    // Keyboard adjustments operate directly on source pixels, including at fractional DPI.
+    pub(crate) fn selection_key(&mut self, key: NamedKey, modifiers: ModifiersState) -> bool {
+        if self.gesture.is_some() || self.typing() || self.palette.is_some() || self.choosing_width
+        {
+            return false;
+        }
+        let w = self.frame.pixels.width() as i32;
+        let h = self.frame.pixels.height() as i32;
+        let next = if let Some(r) = self.rect {
+            let (dx, dy) = match key {
+                NamedKey::ArrowUp => (0, -1),
+                NamedKey::ArrowDown => (0, 1),
+                NamedKey::ArrowLeft => (-1, 0),
+                NamedKey::ArrowRight => (1, 0),
+                _ => return false,
+            };
+            if modifiers.alt_key() {
+                IntRect::from_ltrb(
+                    (r.left() + dx).clamp(0, r.right() - 1),
+                    (r.top() + dy).clamp(0, r.bottom() - 1),
+                    r.right(),
+                    r.bottom(),
+                )
+            } else if modifiers.shift_key() {
+                IntRect::from_ltrb(
+                    r.left(),
+                    r.top(),
+                    (r.right() + dx).clamp(r.left() + 1, w),
+                    (r.bottom() + dy).clamp(r.top() + 1, h),
+                )
+            } else {
+                IntRect::from_xywh(
+                    (r.left() + dx).clamp(0, w - r.width() as i32),
+                    (r.top() + dy).clamp(0, h - r.height() as i32),
+                    r.width(),
+                    r.height(),
+                )
+            }
+        } else if key == NamedKey::Enter {
+            IntRect::from_ltrb(0, 0, w, h)
+        } else {
+            return false;
+        };
+        if self.rect == next {
+            return false;
+        }
+        self.rect = next;
+        self.selection_confirmed = next.is_some();
+        self.after_selection = None;
+        true
     }
 
     pub fn press(&mut self, p: Point, tolerance: f32) {
@@ -146,7 +249,7 @@ impl Editor {
             return;
         }
         let inside = contains(rect, p);
-        if self.tool == Tool::Select {
+        if self.tool == Tool::Select || self.mode != CaptureMode::Snapshot {
             self.gesture = Some(if inside {
                 Gesture::Move { rect, start: p }
             } else {
@@ -188,7 +291,9 @@ impl Editor {
             if let Some(handle) = Handle::pick(rect, point, radius) {
                 return handle.cursor();
             }
-            if self.tool == Tool::Select && contains(rect, point) {
+            if (self.tool == Tool::Select || self.mode != CaptureMode::Snapshot)
+                && contains(rect, point)
+            {
                 return CursorIcon::Move;
             }
         }
@@ -253,6 +358,13 @@ impl Editor {
 
     pub fn selection_confirmed(&self) -> bool {
         self.selection_confirmed
+    }
+
+    pub(crate) fn selection_before_drag(&self) -> Option<IntRect> {
+        match self.gesture {
+            Some(Gesture::Move { rect, .. } | Gesture::Resize { rect, .. }) => Some(rect),
+            _ => None,
+        }
     }
 
     pub fn typing(&self) -> bool {
@@ -338,7 +450,7 @@ impl Editor {
     }
 
     pub(crate) fn close_palette(&mut self) -> bool {
-        self.palette.take().is_some()
+        std::mem::take(&mut self.choosing_width) || self.palette.take().is_some()
     }
 
     pub(crate) fn choose_preset(&mut self, index: usize) {

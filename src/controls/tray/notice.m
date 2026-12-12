@@ -1,55 +1,33 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
 
-@interface LSRecordingNotice : NSObject <NSWindowDelegate>
-@property(strong) NSAlert *alert;
-@property(strong) NSURL *folder;
-@end
+// Copy the bytes before leaving Rust. No window or file owns the pasteboard data.
+static bool publishPNG(NSPasteboard *board, const uint8_t *bytes, size_t count) {
+    NSData *image = [NSData dataWithBytes:bytes length:count];
+    if (!image) return false;
+    [board clearContents];
+    return [board setData:image forType:NSPasteboardTypePNG];
+}
 
-// Own the nonmodal result window until the user dismisses it or a newer result arrives.
-static LSRecordingNotice *currentNotice;
-@implementation LSRecordingNotice
-- (void)closeNotice:(id)sender {
-    [self.alert.window orderOut:nil];
-    if (currentNotice == self)
-        currentNotice = nil;
+bool ls_copy_png(const uint8_t *bytes, size_t count) {
+    return publishPNG(NSPasteboard.generalPasteboard, bytes, count);
 }
-- (void)openFolder:(id)sender {
-    NSURL *url = self.folder;
-    [self closeNotice:nil];
-    [NSWorkspace.sharedWorkspace openURL:url];
-}
-- (void)windowWillClose:(NSNotification *)note {
-    if (currentNotice == self)
-        currentNotice = nil;
-}
-@end
 
-void ls_notify_saved(const char *path, const char *reason) {
-    [currentNotice closeNotice:nil];
-    LSRecordingNotice *notice = [LSRecordingNotice new];
-    NSURL *file = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
-    notice.folder = file.URLByDeletingLastPathComponent;
-    notice.alert = [NSAlert new];
-    notice.alert.messageText = reason ? @"Фрагмент записи сохранён" : @"Запись сохранена";
-    notice.alert.informativeText =
-        reason ? [NSString stringWithFormat:@"%s\n%@", reason, file.path] : file.path;
-    NSButton *open = [notice.alert addButtonWithTitle:@"Открыть папку"];
-    NSButton *close = [notice.alert addButtonWithTitle:@"Закрыть"];
-    [notice.alert layout];
-    open.target = notice;
-    open.action = @selector(openFolder:);
-    close.target = notice;
-    close.action = @selector(closeNotice:);
-    NSWindow *window = notice.alert.window;
-    window.title = @"Liveshot";
-    window.delegate = notice;
-    window.level = NSFloatingWindowLevel;
-    NSRect screen = NSScreen.mainScreen.visibleFrame;
-    [window
-        setFrameTopLeftPoint:NSMakePoint(NSMaxX(screen) - window.frame.size.width - 16, NSMaxY(screen) - 16)];
-    currentNotice = notice;
-    [window orderFrontRegardless];
+// Native round-trip check using an isolated pasteboard. Never replace the
+// user's clipboard in the test suite.
+bool ls_check_png(const uint8_t *bytes, size_t count, size_t width, size_t height) {
+    @autoreleasepool {
+        NSPasteboard *board = NSPasteboard.pasteboardWithUniqueName;
+        bool written = false;
+        @autoreleasepool { written = publishPNG(board, bytes, count); }
+        NSData *data = [board dataForType:NSPasteboardTypePNG];
+        NSBitmapImageRep *image = [NSBitmapImageRep imageRepWithData:data];
+        bool ok = written && image.pixelsWide == (NSInteger)width && image.pixelsHigh == (NSInteger)height &&
+            data.length == count && memcmp(data.bytes, bytes, count) == 0;
+        [board releaseGlobally];
+        return ok;
+    }
 }
 
 static CGDirectDisplayID menuDisplay;
@@ -74,3 +52,27 @@ void ls_unwatch_record_menu(void *observer) {
     [NSNotificationCenter.defaultCenter removeObserver:(__bridge_transfer id)observer];
 }
 uint32_t ls_record_menu_display(void) { return menuDisplay; }
+
+void ls_position_card(void *view) {
+    NSWindow *window = [(__bridge NSView *)view window];
+    NSScreen *screen = NSScreen.mainScreen;
+    for (NSScreen *candidate in NSScreen.screens) {
+        if (NSPointInRect(NSEvent.mouseLocation, candidate.frame)) {
+            screen = candidate;
+            break;
+        }
+    }
+    NSRect work = screen.visibleFrame;
+    window.hasShadow = YES;
+    window.opaque = NO;
+    window.backgroundColor = NSColor.clearColor;
+    window.contentView.wantsLayer = YES;
+    window.contentView.layer.cornerRadius = 12;
+    window.contentView.layer.masksToBounds = YES;
+    [window setFrameTopLeftPoint:NSMakePoint(MAX(NSMinX(work), NSMaxX(work) - window.frame.size.width - 16), NSMaxY(work) - 16)];
+}
+
+void ls_show_card(void *view) {
+    NSWindow *window = [(__bridge NSView *)view window];
+    [window orderFrontRegardless];
+}

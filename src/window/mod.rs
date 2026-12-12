@@ -5,7 +5,7 @@ pub(crate) mod interaction_trace;
 mod overlay;
 #[cfg(windows)]
 pub(crate) mod picker;
-mod settings;
+pub(crate) mod settings;
 mod surface;
 mod toolbar;
 mod widgets;
@@ -16,7 +16,7 @@ pub(crate) use toolbar::tool_center;
 use crate::{
     editor::{EditAction, Editor, View},
     fonts::Fonts,
-    model::{Command, Point},
+    model::Point,
 };
 #[cfg(windows)]
 use anyhow::Context;
@@ -34,18 +34,10 @@ use winit::{
     window::{CursorIcon, CustomCursor, Window, WindowLevel},
 };
 
-const MIN_SETTINGS_HEIGHT: f64 = if cfg!(windows) {
-    502.
-} else if cfg!(target_os = "macos") {
-    440.
-} else {
-    380.
-};
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Edit(EditAction),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Copy,
     Save,
     #[cfg(any(windows, target_os = "macos"))]
@@ -58,9 +50,10 @@ pub enum Action {
     Palette(PaletteAction),
     Folder,
     Tab(SettingsPage),
-    ScrollPath(bool),
+    Setting(settings::SettingAction),
     Key(usize),
-    Command(Command),
+    #[cfg(any(windows, target_os = "macos"))]
+    Command(crate::model::Command),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +67,9 @@ pub enum PaletteAction {
 
 pub struct WindowUi {
     pub window: Rc<Window>,
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) stop_keys: [Option<String>; 2],
+    pub(crate) theme: crate::settings::Theme,
     surface: Surface<Rc<Window>, Rc<Window>>,
     canvas: Pixmap,
     preview: overlay::Preview,
@@ -128,8 +124,8 @@ impl WindowUi {
     pub fn new(el: &ActiveEventLoop, editor: Option<&Editor>) -> Result<Self> {
         let mut attrs = Window::default_attributes()
             .with_title("Liveshot · Настройки")
-            .with_inner_size(LogicalSize::new(560., MIN_SETTINGS_HEIGHT + 20.))
-            .with_min_inner_size(LogicalSize::new(520., MIN_SETTINGS_HEIGHT));
+            .with_inner_size(LogicalSize::new(720., 648.))
+            .with_min_inner_size(LogicalSize::new(384., 296.));
 
         if let Some(editor) = editor {
             attrs = Window::default_attributes()
@@ -220,6 +216,13 @@ impl WindowUi {
         }
         ui.trace = trace;
         Ok(ui)
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn paint_card(&mut self, draw: impl FnOnce(&mut Pixmap, &mut Fonts)) -> Result<()> {
+        self.prepare()?;
+        draw(&mut self.canvas, &mut self.fonts);
+        self.present()
     }
 
     pub fn view(&self, editor: &Editor) -> View {

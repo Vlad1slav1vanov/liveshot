@@ -4,7 +4,10 @@ use crate::{
     settings::{SHORTCUT_COUNT, SHORTCUTS},
 };
 use anyhow::{Context, Result};
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
+use global_hotkey::{
+    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
+    hotkey::{Code, HotKey, Modifiers},
+};
 use std::fmt;
 use winit::event_loop::EventLoopProxy;
 
@@ -87,14 +90,37 @@ impl NativeKeys {
     }
 
     pub fn action(&self, id: u32) -> Option<Command> {
-        self.keys
-            .iter()
-            .position(|k| k.is_some_and(|k| k.id() == id))
-            .map(|i| SHORTCUTS[i].command())
+        command_for_id(&self.keys, id)
     }
 
     pub fn is_bound(&self, index: usize) -> bool {
         self.keys[index].is_some()
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn active_label(&self, command: Command) -> Option<String> {
+        let index = SHORTCUTS
+            .iter()
+            .position(|shortcut| shortcut.command() == command)?;
+        self.keys[index].map(shortcut_label)
+    }
+
+    pub(crate) fn owner(&self, binding: &str) -> Option<usize> {
+        let key = binding.parse::<HotKey>().ok()?;
+        self.keys.iter().position(|k| *k == Some(key))
+    }
+
+    pub(crate) fn modifier_preview(state: winit::keyboard::ModifiersState) -> String {
+        let mut mods = Modifiers::empty();
+        mods.set(Modifiers::CONTROL, state.control_key());
+        mods.set(Modifiers::ALT, state.alt_key());
+        mods.set(Modifiers::SHIFT, state.shift_key());
+        mods.set(Modifiers::META, state.super_key());
+        format_chord(mods, None, cfg!(target_os = "macos"), true)
+    }
+
+    pub(crate) fn display_name(value: &str) -> Option<String> {
+        value.parse::<HotKey>().ok().map(shortcut_label)
     }
 
     pub fn label(&self, index: usize) -> String {
@@ -104,26 +130,122 @@ impl NativeKeys {
     }
 }
 
+fn command_for_id(keys: &[Option<HotKey>; SHORTCUT_COUNT], id: u32) -> Option<Command> {
+    keys.iter()
+        .position(|k| k.is_some_and(|k| k.id() == id))
+        .map(|i| SHORTCUTS[i].command())
+}
+
 fn shortcut_label(key: HotKey) -> String {
-    let value = key.to_string();
-    if cfg!(windows) {
-        value
-            .split('+')
-            .map(|word| match word {
-                "control" => "Ctrl",
-                "alt" => "Alt",
-                "shift" => "Shift",
-                "meta" => "Win",
-                name => name
-                    .strip_prefix("Key")
-                    .or_else(|| name.strip_prefix("Digit"))
-                    .unwrap_or(name),
-            })
-            .collect::<Vec<_>>()
-            .join("+")
+    format_chord(key.mods, Some(key.key), cfg!(target_os = "macos"), true)
+}
+
+fn format_chord(modifiers: Modifiers, key: Option<Code>, mac: bool, symbols: bool) -> String {
+    let labels = if mac && symbols {
+        ["⌃", "⌥", "⇧", "⌘"]
+    } else if mac {
+        ["Ctrl", "Option", "Shift", "Cmd"]
     } else {
-        value
+        [
+            "Ctrl",
+            "Alt",
+            "Shift",
+            if cfg!(target_os = "linux") {
+                "Meta"
+            } else {
+                "Win"
+            },
+        ]
+    };
+    let mut keys = [
+        Modifiers::CONTROL,
+        Modifiers::ALT,
+        Modifiers::SHIFT,
+        Modifiers::META,
+    ]
+    .into_iter()
+    .zip(labels)
+    .filter_map(|(flag, label)| modifiers.contains(flag).then_some(label))
+    .collect::<Vec<_>>();
+    let name;
+    if let Some(code) = key {
+        name = code.to_string();
+        let label = match code {
+            Code::ArrowLeft => {
+                if symbols {
+                    "←"
+                } else {
+                    "Влево"
+                }
+            }
+            Code::ArrowRight => {
+                if symbols {
+                    "→"
+                } else {
+                    "Вправо"
+                }
+            }
+            Code::ArrowUp => {
+                if symbols {
+                    "↑"
+                } else {
+                    "Вверх"
+                }
+            }
+            Code::ArrowDown => {
+                if symbols {
+                    "↓"
+                } else {
+                    "Вниз"
+                }
+            }
+            Code::Space => "Пробел",
+            Code::Escape => "Esc",
+            Code::PageUp => "Page Up",
+            Code::PageDown => "Page Down",
+            Code::PrintScreen => "Print Screen",
+            Code::ScrollLock => "Scroll Lock",
+            Code::CapsLock => "Caps Lock",
+            Code::NumLock => "Num Lock",
+            Code::Minus => "-",
+            Code::Equal => "=",
+            Code::Comma => ",",
+            Code::Period => ".",
+            Code::Slash => "/",
+            Code::Backslash => "\\",
+            Code::Quote => "'",
+            Code::BracketLeft => "[",
+            Code::BracketRight => "]",
+            Code::Semicolon => ";",
+            Code::Backquote => "\x60",
+            Code::NumpadAdd => "Num +",
+            Code::NumpadSubtract => "Num -",
+            Code::NumpadMultiply => "Num *",
+            Code::NumpadDivide => "Num /",
+            Code::NumpadDecimal => "Num .",
+            Code::NumpadEnter => "Num Enter",
+            Code::NumpadEqual => "Num =",
+            Code::NumpadComma => "Num ,",
+            Code::MediaTrackNext => "Следующий трек",
+            Code::MediaTrackPrevious => "Предыдущий трек",
+            Code::MediaPlayPause => "Пуск/пауза",
+            Code::MediaStop => "Стоп",
+            Code::AudioVolumeDown => "Тише",
+            Code::AudioVolumeUp => "Громче",
+            Code::AudioVolumeMute => "Без звука",
+            _ if name.starts_with("Numpad") => {
+                let label = format!("Num {}", &name[6..]);
+                keys.push(&label);
+                return keys.join(if mac && symbols { "" } else { " + " });
+            }
+            _ => name
+                .strip_prefix("Key")
+                .or_else(|| name.strip_prefix("Digit"))
+                .unwrap_or(&name),
+        };
+        keys.push(label);
     }
+    keys.join(if mac && symbols { "" } else { " + " })
 }
 
 fn replacement(keys: &[Option<HotKey>], index: usize, value: &str) -> Result<Option<HotKey>> {
@@ -296,7 +418,10 @@ mod tests {
             errors[0].1.downcast_ref(),
             Some(BindingConflict::Command)
         ));
-        assert_eq!(shortcut_label(settings.gif.parse().unwrap()), "Ctrl+Alt+G");
+        assert_eq!(
+            shortcut_label(settings.gif.parse().unwrap()),
+            "Ctrl + Alt + G"
+        );
     }
 
     #[cfg(windows)]
@@ -306,7 +431,7 @@ mod tests {
             r#"{"directory":"C:/Shots","area":"Ctrl+Alt+C","full":"Ctrl+Alt+F9","gif":"Ctrl+Alt+F8","video":"Ctrl+Alt+F7"}"#,
         ).unwrap();
         let picker = legacy.picker.parse().unwrap();
-        assert_eq!(shortcut_label(picker), "Ctrl+Alt+C");
+        assert_eq!(shortcut_label(picker), "Ctrl + Alt + C");
         assert_eq!(
             legacy.directory.as_deref(),
             Some(std::path::Path::new("C:/Shots"))
@@ -412,6 +537,145 @@ mod tests {
             assert_eq!(keys, before);
             assert_eq!(*registry.0.borrow(), HashSet::from([prior, other]));
         }
+    }
+
+    #[test]
+    fn physical_keys_have_layout_independent_names_on_both_platforms() {
+        for (binding, windows, mac) in [
+            ("Control+Alt+KeyR", "Ctrl + Alt + R", "⌃⌥R"),
+            ("Shift+Digit9", "Shift + 9", "⇧9"),
+            ("Control+Numpad9", "Ctrl + Num 9", "⌃Num 9"),
+            ("Alt+ArrowLeft", "Alt + ←", "⌥←"),
+            ("Shift+Space", "Shift + Пробел", "⇧Пробел"),
+            ("Shift+F8", "Shift + F8", "⇧F8"),
+        ] {
+            let key: HotKey = binding.parse().unwrap();
+            assert_eq!(format_chord(key.mods, Some(key.key), false, true), windows);
+            assert_eq!(format_chord(key.mods, Some(key.key), true, true), mac);
+        }
+        let key: HotKey = "Super+Shift+KeyR".parse().unwrap();
+        assert_eq!(format_chord(key.mods, Some(key.key), true, true), "⇧⌘R");
+        assert_eq!(
+            format_chord(key.mods, Some(key.key), true, false),
+            "Shift + Cmd + R"
+        );
+        assert_eq!(
+            format_chord(key.mods, Some(Code::ArrowLeft), true, false),
+            "Shift + Cmd + Влево"
+        );
+        assert_eq!(format_chord(key.mods, None, true, true), "⇧⌘");
+        assert_eq!(format_chord(Modifiers::empty(), None, true, true), "");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_gif_conflict_with_another_app_leaves_menu_and_other_keys_intact() {
+        let mut profile = Settings::default();
+        let registry = Registrations::default();
+        let default_gif = profile.gif.parse().unwrap();
+        registry.register(default_gif).unwrap();
+        let mut registered = [None; SHORTCUT_COUNT];
+        let gif = SHORTCUTS
+            .iter()
+            .position(|shortcut| shortcut.command() == Command::Gif)
+            .unwrap();
+        for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+            let result =
+                registry.bind(
+                    &mut registered,
+                    index,
+                    shortcut.binding(&profile),
+                    || Ok(()),
+                );
+            if index == gif {
+                assert_eq!(
+                    result.unwrap_err().downcast_ref::<BindingConflict>(),
+                    Some(&BindingConflict::System)
+                );
+                assert_eq!(registered[index], None);
+            } else {
+                result.unwrap();
+                assert!(registered[index].is_some());
+            }
+        }
+        let before = registered;
+        registry
+            .bind(&mut registered, gif, "Command+Shift+F8", || {
+                SHORTCUTS[gif].set_binding(&mut profile, "Command+Shift+F8".into());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(shortcut_label(registered[gif].unwrap()), "⇧⌘F8");
+        let rejected = registry.bind(&mut registered, gif, &Settings::default().gif, || {
+            panic!("must not save on conflict")
+        });
+        assert!(rejected.is_err());
+        assert_eq!(registered[gif], Some(profile.gif.parse().unwrap()));
+        registry.unregister(default_gif).unwrap();
+        registry
+            .bind(&mut registered, gif, &Settings::default().gif, || Ok(()))
+            .unwrap();
+        assert_eq!(registered[gif], Some(default_gif));
+        assert_eq!(registered[..gif], before[..gif]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_gif_default_is_registered_after_existing_assignments() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("settings.json");
+        let folder = home.path().join("Мои снимки");
+        std::fs::create_dir(&folder).unwrap();
+        let original = serde_json::json!({
+            "directory": folder,
+            "area": "Command+Shift+F8",
+            "video": "Command+Shift+G"
+        })
+        .to_string();
+        std::fs::write(&file, &original).unwrap();
+        let mut legacy = Settings::load(&file).unwrap();
+        let registry = Registrations::default();
+        let mut keys = [None; SHORTCUT_COUNT];
+        for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+            let result = registry.bind(&mut keys, index, shortcut.binding(&legacy), || Ok(()));
+            if shortcut.command() == Command::Gif {
+                assert!(result.unwrap_err().is::<BindingConflict>());
+                assert_eq!(index, SHORTCUT_COUNT - 1);
+                assert!(keys[index].is_none());
+            } else {
+                result.unwrap();
+            }
+        }
+        assert_eq!(shortcut_label(legacy.gif.parse().unwrap()), "⇧⌘G");
+        let video = legacy.video.parse::<HotKey>().unwrap();
+        let area = legacy.area.parse::<HotKey>().unwrap();
+        assert_eq!(command_for_id(&keys, video.id()), Some(Command::Video));
+        assert_eq!(command_for_id(&keys, area.id()), Some(Command::Area));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        assert_eq!(legacy.folder().as_ref(), Some(&folder));
+
+        let gif = SHORTCUT_COUNT - 1;
+        let replacement = "Command+Shift+F9";
+        registry
+            .bind(&mut keys, gif, replacement, || {
+                legacy.update(&file, |next| next.gif = replacement.into())
+            })
+            .unwrap();
+        let saved = Settings::load(&file).unwrap();
+        let registry = Registrations::default();
+        let mut restarted = [None; SHORTCUT_COUNT];
+        for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+            registry
+                .bind(&mut restarted, index, shortcut.binding(&saved), || Ok(()))
+                .unwrap();
+        }
+        assert_eq!(keys, restarted);
+        let id = replacement.parse::<HotKey>().unwrap().id();
+        assert_eq!(command_for_id(&restarted, id), Some(Command::Gif));
+        assert_eq!(command_for_id(&restarted, video.id()), Some(Command::Video));
+        assert_eq!(command_for_id(&restarted, area.id()), Some(Command::Area));
+        assert_eq!(Settings::destination(saved.directory).unwrap(), folder);
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
     }
 
     #[test]

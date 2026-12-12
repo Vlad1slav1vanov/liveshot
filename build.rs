@@ -8,6 +8,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "src/video/macos/capture.m",
             "src/video/macos/writer.m",
             "src/controls/tray/notice.m",
+            "src/instance/login.m",
         ];
         for file in files {
             println!("cargo:rerun-if-changed={file}");
@@ -20,6 +21,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             .compile("liveshot_video");
         for framework in [
             "AVFoundation",
+            "ServiceManagement",
+            "QuartzCore",
             "AVFAudio",
             "CoreMedia",
             "CoreVideo",
@@ -47,7 +50,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn prepare_toolbar_icons() -> Result<(), Box<dyn Error>> {
     let output = PathBuf::from(env::var_os("OUT_DIR").ok_or("Cargo did not provide OUT_DIR")?);
     println!("cargo:rerun-if-changed=assets/lucide");
-    for name in [
+    let lucide = [
         "move-up-right",
         "rectangle-horizontal",
         "pencil",
@@ -56,13 +59,27 @@ fn prepare_toolbar_icons() -> Result<(), Box<dyn Error>> {
         "copy",
         "save",
         "x",
-    ] {
-        let input = fs::read(format!("assets/lucide/{name}.svg"))?;
+    ];
+    let editor = [
+        "move-region",
+        "microphone",
+        "microphone-off",
+        "speaker",
+        "speaker-off",
+    ];
+    for (name, dir) in lucide
+        .into_iter()
+        .map(|name| (name, "lucide"))
+        .chain(editor.into_iter().map(|name| (name, "icons")))
+    {
+        let path = format!("assets/{dir}/{name}.svg");
+        println!("cargo:rerun-if-changed={path}");
+        let input = fs::read(path)?;
         let tree = usvg::Tree::from_data(&input, &usvg::Options::default())?;
         let mut masks = Vec::new();
         for side in [20, 25, 30, 40] {
             let mut image = tiny_skia::Pixmap::new(side, side)
-                .ok_or_else(|| io::Error::other("Could not allocate Lucide mask"))?;
+                .ok_or_else(|| io::Error::other("Could not allocate toolbar mask"))?;
             let scale = side as f32 / tree.size().width();
             resvg::render(
                 &tree,

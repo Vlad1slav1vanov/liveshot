@@ -1,10 +1,18 @@
 mod commands;
+mod editor_input;
 mod events;
 mod input;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod menu;
 #[cfg(windows)]
 mod picker;
 #[cfg(any(windows, target_os = "macos"))]
+mod placement;
+mod preferences;
+#[cfg(any(windows, target_os = "macos"))]
 mod recording;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod result;
 mod shortcuts;
 #[cfg(any(windows, target_os = "macos"))]
 mod video;
@@ -30,7 +38,7 @@ use winit::{
     keyboard::ModifiersState,
 };
 
-pub(crate) fn run(initial: Option<Command>) -> Result<()> {
+pub(crate) fn run(initial: Option<Command>, background: bool) -> Result<()> {
     #[cfg(target_os = "windows")]
     unsafe {
         windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
@@ -42,20 +50,30 @@ pub(crate) fn run(initial: Option<Command>) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        builder.with_activation_policy(ActivationPolicy::Accessory);
+        builder
+            .with_activation_policy(ActivationPolicy::Accessory)
+            .with_activate_ignoring_other_apps(false);
     }
 
     let el = builder.build()?;
     el.set_control_flow(ControlFlow::Wait);
     let proxy = el.create_proxy();
     #[cfg(any(target_os = "linux", target_os = "windows"))]
-    let Some(_instance) =
-        instance::Instance::acquire(initial.unwrap_or(Command::Settings), proxy.clone())?
+    let Some(_instance) = instance::Instance::acquire(
+        initial.unwrap_or(Command::Settings),
+        proxy.clone(),
+        background,
+    )?
     else {
         return Ok(());
     };
 
+    #[cfg(target_os = "macos")]
+    let Some(_instance) = crate::instance::Instance::acquire()? else {
+        return Ok(());
+    };
     let mut app = App::new(proxy, initial)?;
+    app.background = background;
     el.run_app(&mut app)?;
     Ok(())
 }
@@ -64,6 +82,12 @@ struct App {
     proxy: EventLoopProxy<Event>,
     initial: Option<Command>,
     initialized: bool,
+    background: bool,
+    settings_page: crate::window::SettingsPage,
+    #[cfg(any(windows, target_os = "macos"))]
+    results: result::Results,
+    #[cfg(any(windows, target_os = "macos"))]
+    menu_state: menu::State,
 
     tray: Option<TrayIcon>,
     keys: Option<NativeKeys>,
@@ -106,6 +130,12 @@ impl App {
         Ok(Self {
             proxy,
             initialized: false,
+            background: false,
+            settings_page: Default::default(),
+            #[cfg(any(windows, target_os = "macos"))]
+            results: Default::default(),
+            #[cfg(any(windows, target_os = "macos"))]
+            menu_state: Default::default(),
             initial,
             tray: None,
             keys: None,
@@ -161,7 +191,10 @@ impl App {
     fn show_settings(&mut self, el: &ActiveEventLoop) {
         if self.ui.is_none() {
             match WindowUi::new(el, None) {
-                Ok(ui) => self.ui = Some(ui),
+                Ok(mut ui) => {
+                    self.prepare_preferences(&mut ui);
+                    self.ui = Some(ui);
+                }
                 Err(e) => {
                     eprintln!("{e:#}");
                     return;
@@ -189,7 +222,12 @@ impl App {
             return Ok(());
         };
 
-        if let Some(editor) = &self.editor {
+        ui.theme = self.settings.theme;
+        if let Some(editor) = &mut self.editor {
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                editor.audio = self.settings.audio;
+            }
             ui.present_editor(editor, &self.notice)?;
         } else {
             let path = self
@@ -209,9 +247,8 @@ impl App {
             let can_bind = self.keys.is_some();
             #[cfg(target_os = "linux")]
             let can_bind = can_bind || self.portal.is_some();
-            #[cfg(any(windows, target_os = "macos"))]
-            ui.set_audio(self.settings.audio);
             ui.present_settings(
+                &self.settings,
                 &path,
                 &self.labels,
                 self.shortcut_edit.as_ref().map(ShortcutEdit::label),

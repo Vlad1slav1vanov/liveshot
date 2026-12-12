@@ -65,6 +65,149 @@ fn assert_same_pixels(canvas: &Pixmap, full: &Pixmap) {
     }
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn recording_actions_show_the_registered_stop_key_and_keep_the_same_selection() {
+    let mut editor = sample_editor(1120, 680);
+    editor.press(Point::new(124., 80.), 6.);
+    editor.release(Point::new(870., 520.));
+    editor.apply(EditAction::Tool(Tool::Arrow));
+    editor.press(Point::new(300., 330.), 6.);
+    editor.release(Point::new(485., 207.));
+    let mut fonts = Fonts::default();
+    let mut canvas = Pixmap::new(1120, 680).unwrap();
+    let mut preview = Preview {
+        stop_keys: [Some("F7".into()), Some("F8".into())],
+        ..Default::default()
+    };
+    for (mode, action, key, name) in [
+        (
+            CaptureMode::Gif,
+            Action::StartRecording,
+            "F7",
+            "editor-gif.png",
+        ),
+        (
+            CaptureMode::Video,
+            Action::RecordVideo,
+            "F8",
+            "editor-video.png",
+        ),
+    ] {
+        editor.apply(EditAction::Mode(mode));
+        let mut state = Interaction::default();
+        state.keyboard_focus(Some(action));
+        preview
+            .render_with_controls(
+                &mut canvas,
+                &mut fonts,
+                &editor,
+                &mut Vec::new(),
+                FrameOptions {
+                    notice: "",
+                    scale: 1.,
+                    controls: &mut state,
+                    pointer: None,
+                    now: Instant::now(),
+                },
+            )
+            .unwrap();
+        let layout = preview.layout.as_ref().unwrap();
+        let tooltip = layout.tooltip.as_ref().unwrap();
+        assert!(tooltip.text.ends_with(key));
+        assert!(
+            layout.toolbar.panels[1]
+                .unwrap()
+                .intersect(&tooltip.bounds)
+                .is_none()
+        );
+        assert_eq!(editor.rect, IntRect::from_xywh(124, 80, 746, 440));
+        if let Ok(dir) = std::env::var("LIVESHOT_EDITOR_PREVIEWS") {
+            canvas
+                .save_png(std::path::Path::new(&dir).join(name))
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn loaded_size_glyphs_replace_the_initial_badge_without_reshaping_while_dragging() {
+    let mut editor = sample_editor(860, 480);
+    let mut preview = Preview {
+        awaiting_fonts: true,
+        ..Preview::default()
+    };
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    let mut fonts = Fonts::default();
+    editor.press(Point::new(150., 70.), 6.);
+    editor.motion(Point::new(610., 360.));
+    preview
+        .render(&mut canvas, &mut fonts, &editor, "", 1.)
+        .unwrap();
+    assert!(preview.digits.is_none());
+    assert_eq!(fonts.shaping_count, 0);
+    preview.awaiting_fonts = false;
+    let damage = compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+    assert!(!damage.full);
+    assert_eq!(damage.regions.len(), 1);
+    let baseline = fonts.shaping_count;
+    editor.motion(Point::new(629., 461.));
+    preview
+        .render(&mut canvas, &mut fonts, &editor, "", 1.)
+        .unwrap();
+    assert_eq!(fonts.shaping_count, baseline);
+}
+
+#[test]
+fn keyboard_popovers_trap_focus_and_expose_each_width_and_hex() {
+    use crate::window::{KeyOutcome, PaletteAction, controls::editor_key};
+    use winit::keyboard::NamedKey;
+    let mut editor = sample_editor(1024, 680);
+    editor.press(Point::new(90., 100.), 6.);
+    editor.release(Point::new(700., 480.));
+    let mut state = Interaction::default();
+    for open in [EditAction::Width, EditAction::Color] {
+        editor.apply(open);
+        let mut layout = sample_layout(&editor, 1.);
+        let targets: Vec<_> = layout.targets().collect();
+        state.keyboard_focus(Some(Action::Edit(open)));
+        layout.update_controls(
+            &mut state,
+            &targets,
+            None,
+            Instant::now(),
+            &mut Fonts::default(),
+            &Default::default(),
+        );
+        let mut visited = Vec::new();
+        for _ in 0..10 {
+            let focus = state.focus.unwrap();
+            visited.push(focus);
+            assert!(
+                targets
+                    .iter()
+                    .any(|t| t.group == Some(Group::Popup) && t.action == focus)
+            );
+            assert_eq!(
+                editor_key(&targets, &mut state, NamedKey::Enter, false, true),
+                KeyOutcome::Consumed
+            );
+            assert_eq!(
+                editor_key(&targets, &mut state, NamedKey::Tab, false, false),
+                KeyOutcome::Redraw
+            );
+        }
+        if open == EditAction::Color {
+            assert!(visited.contains(&Action::Palette(PaletteAction::Hex)));
+        } else {
+            for width in crate::editor::STROKE_WIDTHS {
+                assert!(visited.contains(&Action::Edit(EditAction::SetWidth(width))));
+            }
+        }
+        editor.close_palette();
+    }
+}
+
 #[test]
 fn icon_blending_matches_full_paint_when_clipped_at_each_edge() {
     let mut icon = Pixmap::new(20, 20).unwrap();
@@ -204,14 +347,25 @@ fn toolbar_hits_follow_the_toolbar_to_the_other_side_of_the_selection() {
         .bounds;
     let tools: Vec<_> = preview
         .buttons()
-        .filter(|b| matches!(b.target.action, Action::Edit(_)))
+        .filter(|b| b.target.group == Some(Group::Tools))
         .collect();
     assert!(tools.iter().all(|b| b.target.bounds.left() > 530.));
-    assert_eq!(tools.last().unwrap().target.bounds.bottom(), 316.);
+    assert!(
+        tools
+            .windows(2)
+            .all(|pair| pair[0].target.bounds.bottom() < pair[1].target.bounds.top())
+    );
 
     editor.press(Point::new(530., 320.), 6.);
     editor.motion(Point::new(530., 470.));
     assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.).full);
+    assert!(
+        preview
+            .buttons()
+            .any(|button| button.target.action == Action::Save && !button.target.enabled)
+    );
+    editor.release(Point::new(530., 470.));
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
     let after = preview
         .buttons()
         .find(|button| button.target.action == Action::Save)
@@ -867,7 +1021,7 @@ fn pen_preview_matches_full_rasterization_at_crossings_and_joins() {
         editor.press(Point::new(25., 20.), 6.);
         editor.release(Point::new(830., 460.));
         editor.apply(EditAction::Tool(Tool::Pen));
-        editor.apply(EditAction::Width);
+        editor.apply(EditAction::SetWidth(5));
         compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25);
 
         editor.press(Point::new(388.4, 223.1), 0.);
@@ -908,4 +1062,342 @@ fn selection_tint_matches_tiny_skia_source_over() {
     );
     shade_pixels(optimized.data_mut());
     assert_eq!(optimized, reference);
+}
+
+fn sample_editor(w: u32, h: u32) -> Editor {
+    let mut pixels = Pixmap::new(w, h).unwrap();
+    for (i, pixel) in pixels
+        .data_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let x = (i % w as usize) as f32 / w as f32;
+        let y = (i / w as usize) as f32 / h as f32;
+        pixel.copy_from_slice(&[
+            (98. + 127. * x) as u8,
+            (129. + 91. * y) as u8,
+            (237. - 90. * x) as u8,
+            255,
+        ]);
+    }
+    Editor::new(Capture {
+        pixels,
+        display: None,
+        selected: false,
+    })
+}
+
+fn sample_layout(editor: &Editor, scale: f32) -> Layout {
+    let pixels = &editor.frame.pixels;
+    let (w, h) = (pixels.width(), pixels.height());
+    Layout::new(
+        editor,
+        View::fit(pixels, w, h),
+        IntRect::from_xywh(0, 0, w, h).unwrap(),
+        scale,
+    )
+}
+
+#[test]
+fn failed_automatic_action_leaves_a_readable_notice_and_a_reachable_retry() {
+    let message = "Не удалось скопировать снимок. Буфер обмена занят.";
+    let mut fonts = Fonts::default();
+    for (w, h, scale) in [(1920, 1080, 1.), (960, 540, 1.5), (1280, 720, 2.)] {
+        let mut editor = sample_editor(w, h);
+        editor.press(Point::new(scale, scale), 6. * scale);
+        editor.release(Point::new(501. * scale, h as f32 - 62. * scale));
+        let mut preview = Preview::default();
+        let mut canvas = Pixmap::new(w, h).unwrap();
+        let mut controls = Interaction::default();
+        controls.keyboard_focus(Some(Action::Save));
+        let mut targets = Vec::new();
+        let mut render = |preview: &mut Preview, canvas: &mut Pixmap, text: &str| {
+            preview
+                .render_with_controls(
+                    canvas,
+                    &mut fonts,
+                    &editor,
+                    &mut targets,
+                    FrameOptions {
+                        notice: text,
+                        scale: scale.into(),
+                        controls: &mut controls,
+                        pointer: None,
+                        now: Instant::now(),
+                    },
+                )
+                .unwrap()
+        };
+        render(&mut preview, &mut canvas, "");
+        let before = canvas.clone();
+        assert!(!render(&mut preview, &mut canvas, message).full);
+        let layout = preview.layout.as_ref().unwrap();
+        let notice = layout.notice.as_ref().unwrap();
+        let bounds = notice.bounds;
+        assert_eq!(notice.text.replace('\n', ""), message);
+        assert_eq!(layout.window.to_rect().intersect(&bounds), Some(bounds));
+        assert!(
+            layout
+                .toolbar
+                .panels
+                .iter()
+                .flatten()
+                .all(|r| r.intersect(&bounds).is_none())
+        );
+        assert!(
+            layout
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .bounds
+                .intersect(&bounds)
+                .is_none()
+        );
+        assert!(
+            layout
+                .handles
+                .iter()
+                .flatten()
+                .all(|r| r.intersect(&bounds).is_none())
+        );
+        let save = layout.targets().find(|t| t.action == Action::Save).unwrap();
+        assert!(save.enabled);
+        assert_eq!(
+            hit(&layout.targets().collect::<Vec<_>>(), center(bounds)),
+            Some(Action::PanelBackground)
+        );
+        assert_ne!(before, canvas);
+        let mut full = Pixmap::new(w, h).unwrap();
+        render(&mut Preview::default(), &mut full, message);
+        assert_same_pixels(&canvas, &full);
+        render(&mut preview, &mut canvas, "");
+        assert_same_pixels(&before, &canvas);
+    }
+}
+
+#[test]
+fn palette_and_size_badge_leave_output_actions_accessible() {
+    let mut editor = sample_editor(1920, 1080);
+    editor.press(Point::new(100., 100.), 6.);
+    editor.release(Point::new(700., 600.));
+    editor.apply(EditAction::Color);
+    let layout = sample_layout(&editor, 1.);
+    let palette = layout.palette.as_ref().unwrap();
+    let output = layout.toolbar.panels[1].unwrap();
+    assert!(palette.bounds.intersect(&output).is_none());
+    let targets: Vec<_> = layout.targets().collect();
+    let save = targets.iter().find(|t| t.action == Action::Save).unwrap();
+    assert_eq!(hit(&targets, center(save.bounds)), Some(Action::Save));
+    editor.close_palette();
+    editor.press(Point::new(1400., 550.), 6.);
+    editor.release(Point::new(1500., 1050.));
+    let mut layout = sample_layout(&editor, 1.);
+    let mut state = Interaction::default();
+    state.keyboard_focus(Some(Action::Save));
+    layout.update_controls(
+        &mut state,
+        &layout.targets().collect::<Vec<_>>(),
+        None,
+        Instant::now(),
+        &mut Fonts::default(),
+        &Default::default(),
+    );
+    let badge = layout.size.unwrap();
+    assert_eq!(badge.text, "100 × 500");
+    let tooltip = layout.tooltip.unwrap().bounds;
+    assert!(badge.bounds.intersect(&tooltip).is_none());
+    for r in layout.toolbar.panels.into_iter().flatten() {
+        assert!(badge.bounds.intersect(&r).is_none());
+        assert!(tooltip.intersect(&r).is_none());
+    }
+}
+
+#[test]
+fn dragging_a_selection_keeps_panels_on_their_original_sides_while_space_remains() {
+    let mut editor = sample_editor(1120, 700);
+    editor.press(Point::new(700., 200.), 6.);
+    editor.release(Point::new(1100., 680.));
+    editor.press(Point::new(900., 440.), 6.);
+    for delta in [0., 30., 80., 100.] {
+        editor.motion(Point::new(900. - delta, 440. - delta));
+        let layout = sample_layout(&editor, 1.);
+        assert!(layout.toolbar.panels[0].unwrap().right() < 700. - delta);
+        assert!(layout.toolbar.panels[1].unwrap().bottom() < 200. - delta);
+    }
+}
+
+#[test]
+fn compact_layout_keeps_buttons_and_resize_handles_usable_at_every_corner() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let (w, h) = ((640. * scale) as u32, (360. * scale) as u32);
+        for (x, y, width, height) in [
+            (0., 0., 24., 24.),
+            (616., 0., 24., 24.),
+            (616., 336., 24., 24.),
+            (0., 336., 24., 24.),
+            (1., 1., 638., 358.),
+            (120., 60., 390., 100.),
+        ] {
+            let mut editor = sample_editor(w, h);
+            editor.press(Point::new(x * scale, y * scale), 6. * scale);
+            editor.release(Point::new((x + width) * scale, (y + height) * scale));
+            for action in [
+                EditAction::Tool(Tool::Select),
+                EditAction::Color,
+                EditAction::Width,
+            ] {
+                editor.apply(action);
+                let layout = sample_layout(&editor, scale);
+                let targets: Vec<_> = layout.targets().collect();
+                let mut boxes: Vec<_> = layout
+                    .toolbar
+                    .panels
+                    .into_iter()
+                    .map(Option::unwrap)
+                    .collect();
+                if action == EditAction::Color {
+                    boxes.push(layout.palette.as_ref().unwrap().bounds);
+                }
+                if action == EditAction::Width {
+                    boxes.push(layout.toolbar.popup.unwrap());
+                }
+                boxes.push(layout.size.as_ref().unwrap().bounds);
+                for (i, r) in boxes.iter().enumerate() {
+                    assert_eq!(layout.window.to_rect().intersect(r), Some(*r));
+                    assert!(
+                        boxes
+                            .iter()
+                            .skip(i + 1)
+                            .all(|other| r.intersect(other).is_none()),
+                        "overlap {boxes:?} at {scale}"
+                    );
+                    assert!(
+                        layout
+                            .handles
+                            .iter()
+                            .flatten()
+                            .all(|other| r.intersect(other).is_none()),
+                        "handle blocked {r:?} by {boxes:?} at {scale}"
+                    );
+                }
+                for button in layout.toolbar.buttons() {
+                    let r = button.target.bounds;
+                    assert!(r.width() >= 32. * scale && r.height() >= 32. * scale);
+                    if button.target.enabled {
+                        assert_eq!(hit(&targets, center(r)), Some(button.target.action));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn direct_and_local_entries_reuse_the_same_controls_and_hide_annotations_in_recordings() {
+    use crate::model::Command;
+    for (mode, start) in [
+        (CaptureMode::Gif, Action::StartRecording),
+        (CaptureMode::Video, Action::RecordVideo),
+    ] {
+        let mut editor = sample_editor(1000, 700);
+        editor.set_mode(mode);
+        assert!(
+            sample_layout(&editor, 1.)
+                .targets()
+                .any(|t| t.action == start && !t.enabled)
+        );
+        editor.press(Point::new(80., 70.), 6.);
+        editor.motion(Point::new(680., 470.));
+        assert!(
+            !sample_layout(&editor, 1.)
+                .targets()
+                .any(|t| t.action == start && t.enabled)
+        );
+        editor.release(Point::new(680., 470.));
+        let layout = sample_layout(&editor, 1.);
+        assert!(layout.targets().any(|t| t.action == start && t.enabled));
+        assert_eq!(
+            layout
+                .targets()
+                .any(|t| matches!(t.action, Action::Command(Command::ToggleAudio(_)))),
+            mode == CaptureMode::Video
+        );
+        assert!(layout.toolbar.panels[0].is_none());
+        editor.press(Point::new(680., 470.), 6.);
+        editor.release(Point::new(681., 471.));
+        assert_eq!(editor.rect, IntRect::from_xywh(80, 70, 601, 401));
+        editor.apply(EditAction::Mode(CaptureMode::Snapshot));
+        editor.apply(EditAction::Tool(Tool::Pen));
+        editor.press(Point::new(250., 235.), 6.);
+        editor.release(Point::new(350., 235.));
+        let mut preview = Preview::default();
+        let mut fonts = Fonts::default();
+        let mut canvas = Pixmap::new(1000, 700).unwrap();
+        compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+        let annotated = canvas.pixel(300, 235);
+        assert_ne!(annotated, editor.frame.pixels.pixel(300, 235));
+        editor.apply(EditAction::Mode(mode));
+        compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+        assert_eq!(canvas.pixel(300, 235), editor.frame.pixels.pixel(300, 235));
+        assert_eq!(
+            preview.layout.as_ref().unwrap().toolbar.hint,
+            Some("Запишется живой экран без разметки")
+        );
+        editor.apply(EditAction::Mode(CaptureMode::Snapshot));
+        compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+        assert_eq!(canvas.pixel(300, 235), annotated);
+    }
+}
+
+#[test]
+fn theme_switch_repaints_visible_controls_and_keeps_source_pixels() {
+    let mut editor = sample_editor(1120, 680);
+    editor.press(Point::new(124., 80.), 6.);
+    editor.release(Point::new(870., 520.));
+    editor.apply(EditAction::Tool(Tool::Arrow));
+    editor.press(Point::new(300., 330.), 6.);
+    editor.release(Point::new(485., 207.));
+    let mut fonts = Fonts::default();
+    let original = editor.export(&mut fonts).unwrap();
+    let mut canvas = Pixmap::new(1120, 680).unwrap();
+    let mut preview = Preview::default();
+    let mut state = Interaction::default();
+    state.keyboard_focus(Some(Action::Edit(EditAction::Tool(Tool::Pen))));
+    let mut previous = None;
+    for light in [false, true] {
+        preview.light = light;
+        let damage = preview
+            .render_with_controls(
+                &mut canvas,
+                &mut fonts,
+                &editor,
+                &mut Vec::new(),
+                FrameOptions {
+                    notice: "",
+                    scale: 1.,
+                    controls: &mut state,
+                    pointer: None,
+                    now: Instant::now(),
+                },
+            )
+            .unwrap();
+        assert!(damage.full);
+        assert_eq!(original, editor.export(&mut fonts).unwrap());
+        if let Some(old) = previous {
+            assert_ne!(old, canvas);
+        }
+        previous = Some(canvas.clone());
+        if let Ok(dir) = std::env::var("LIVESHOT_EDITOR_PREVIEWS") {
+            canvas
+                .save_png(std::path::Path::new(&dir).join(if light {
+                    "editor-light.png"
+                } else {
+                    "editor-dark.png"
+                }))
+                .unwrap();
+        }
+    }
 }

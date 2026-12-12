@@ -16,7 +16,11 @@ use winit::{
 };
 
 pub(crate) fn copy(window: &Window, image: &Pixmap) -> Result<()> {
-    publish(owner(window)?, CF_DIB, ClipboardMemory::image(image)?)
+    copy_image(owner(window)?, image)
+}
+
+pub(crate) fn copy_image(owner: HWND, image: &Pixmap) -> Result<()> {
+    publish(owner, CF_DIB, ClipboardMemory::image(image)?)
 }
 
 pub(crate) fn copy_text(window: &Window, text: &str) -> Result<()> {

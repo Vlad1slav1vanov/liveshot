@@ -25,7 +25,11 @@ impl Drop for Instance {
 }
 
 impl Instance {
-    pub fn acquire(command: Command, proxy: EventLoopProxy<Event>) -> Result<Option<Self>> {
+    pub fn acquire(
+        command: Command,
+        proxy: EventLoopProxy<Event>,
+        _background: bool,
+    ) -> Result<Option<Self>> {
         let base = dirs::runtime_dir()
             .or_else(dirs::cache_dir)
             .context("Missing runtime directory")?

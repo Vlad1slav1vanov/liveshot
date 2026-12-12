@@ -14,10 +14,13 @@ impl Session {
     pub(crate) fn spawn(
         id: u64,
         region: Region,
+        show_cursor: bool,
         directory: Option<PathBuf>,
         proxy: EventLoopProxy<Event>,
     ) -> Result<Self> {
-        Self::spawn_with_source(id, region.size(), directory, proxy, move || region.open())
+        Self::spawn_with_source(id, region.size(), directory, proxy, move || {
+            region.open(show_cursor)
+        })
     }
 }
 
@@ -49,10 +52,11 @@ impl Region {
         (self.rect.width(), self.rect.height())
     }
 
-    fn open(self) -> Result<impl FnMut(&mut Vec<u8>) -> Result<bool>> {
+    fn open(self, show_cursor: bool) -> Result<impl FnMut(&mut Vec<u8>) -> Result<bool>> {
         let mut stream = DisplayStream::open(
             self.display,
             Some(self.display_size),
+            show_cursor,
             AudioSources {
                 microphone: false,
                 system: false,

@@ -21,9 +21,7 @@ use windows::{
 
 pub(super) struct Desktop {
     duplication: IDXGIOutputDuplication,
-    context: ID3D11DeviceContext,
-    staging: ID3D11Texture2D,
-    region: D3D11_BOX,
+    readback: Readback,
     rotation: Rotation,
     background: Frame,
     cursor: Option<Cursor>,
@@ -32,38 +30,7 @@ pub(super) struct Desktop {
 
 impl Desktop {
     pub fn new(target: Target) -> Result<(Self, Frame)> {
-        let (handle, device_name, bounds) = target.display.identity();
-        // Wait for the hide operation to reach the compositor before opening a fresh duplication.
-        unsafe {
-            DwmFlush()?;
-        }
-        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
-        let (adapter, output, desc) = (0..)
-            .map_while(|i| unsafe { factory.EnumAdapters1(i).ok() })
-            .find_map(|adapter| {
-                let (output, desc) = (0..)
-                    .map_while(|i| unsafe { adapter.EnumOutputs(i).ok() })
-                    .find_map(|output| {
-                        let desc = unsafe { output.GetDesc().ok()? };
-                        let r = desc.DesktopCoordinates;
-                        (desc.AttachedToDesktop.as_bool()
-                            && desc.Monitor.0 as usize == handle
-                            && desc.DeviceName == device_name
-                            && [r.left, r.top, r.right, r.bottom] == bounds)
-                            .then_some((output, desc))
-                    })?;
-                Some((adapter, output, desc))
-            })
-            .context("Исходный монитор отключён или изменился")?;
-        let size = IntSize::from_wh(
-            (bounds[2] - bounds[0]).try_into()?,
-            (bounds[3] - bounds[1]).try_into()?,
-        )
-        .context("Недопустимый размер дисплея")?;
-        ensure!(
-            target.expected_size.is_none_or(|s| s == size),
-            "Изменился размер дисплея"
-        );
+        let (adapter, output, desc, size) = output_for(&target)?;
         let rotation = match desc.Rotation {
             DXGI_MODE_ROTATION_IDENTITY | DXGI_MODE_ROTATION_UNSPECIFIED => Rotation::Upright,
             DXGI_MODE_ROTATION_ROTATE90 => Rotation::Right,
@@ -75,7 +42,7 @@ impl Desktop {
         let frame = Frame::new(size, target.selection)?;
         let rect = frame.surface_rect(size, rotation);
         let output: IDXGIOutput1 = output.cast()?;
-        let (mut device, mut context, mut staging) = (None, None, None);
+        let (mut device, mut context) = (None, None);
         unsafe {
             D3D11CreateDevice(
                 &adapter as &IDXGIAdapter1,
@@ -91,38 +58,10 @@ impl Desktop {
             let device = device.context("Устройство D3D11 недоступно")?;
             let duplication = output.DuplicateOutput(&device)?;
             let context = context.context("Контекст D3D11 недоступен")?;
-            device.CreateTexture2D(
-                &D3D11_TEXTURE2D_DESC {
-                    Width: rect.width(),
-                    Height: rect.height(),
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    Usage: D3D11_USAGE_STAGING,
-                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                    ..Default::default()
-                },
-                None,
-                Some(&mut staging),
-            )?;
-            let region = D3D11_BOX {
-                left: rect.x() as u32,
-                top: rect.y() as u32,
-                right: rect.right() as u32,
-                bottom: rect.bottom() as u32,
-                front: 0,
-                back: 1,
-            };
             Ok((
                 Self {
                     duplication,
-                    context,
-                    staging: staging.context("Буфер DXGI недоступен")?,
-                    region,
+                    readback: Readback::new(&device, context, rect)?,
                     rotation,
                     background,
                     cursor: None,
@@ -158,32 +97,8 @@ impl Desktop {
         if info.LastPresentTime != 0 || !*ready {
             let image: ID3D11Texture2D =
                 resource.context("Нет поверхности рабочего стола")?.cast()?;
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            let result = unsafe {
-                self.context.CopySubresourceRegion(
-                    &self.staging,
-                    0,
-                    0,
-                    0,
-                    0,
-                    &image,
-                    0,
-                    Some(&self.region),
-                );
-                self.context
-                    .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-                let rows = self.region.bottom - self.region.top;
-                let bytes = slice::from_raw_parts(
-                    mapped.pData.cast::<u8>(),
-                    mapped.RowPitch as usize * rows as usize,
-                );
-                let result =
-                    self.background
-                        .copy_region(bytes, mapped.RowPitch as usize, self.rotation);
-                self.context.Unmap(&self.staging, 0);
-                result
-            };
-            result?;
+            self.readback
+                .copy(&image, &mut self.background, self.rotation)?;
             *ready = true;
         }
         if info.LastMouseUpdateTime != 0 {
@@ -225,4 +140,125 @@ impl Desktop {
         }
         Ok(())
     }
+}
+
+// Both capture paths crop on the GPU. Only DXGI needs manual rotation.
+pub(super) struct Readback {
+    context: ID3D11DeviceContext,
+    staging: ID3D11Texture2D,
+    region: D3D11_BOX,
+}
+
+impl Readback {
+    pub fn new(
+        device: &ID3D11Device,
+        context: ID3D11DeviceContext,
+        rect: tiny_skia::IntRect,
+    ) -> Result<Self> {
+        let mut staging = None;
+        unsafe {
+            device.CreateTexture2D(
+                &D3D11_TEXTURE2D_DESC {
+                    Width: rect.width(),
+                    Height: rect.height(),
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_STAGING,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    ..Default::default()
+                },
+                None,
+                Some(&mut staging),
+            )?;
+            let region = D3D11_BOX {
+                left: rect.x() as u32,
+                top: rect.y() as u32,
+                right: rect.right() as u32,
+                bottom: rect.bottom() as u32,
+                front: 0,
+                back: 1,
+            };
+
+            Ok(Self {
+                context,
+                staging: staging.context("Буфер DXGI недоступен")?,
+                region,
+            })
+        }
+    }
+
+    pub fn copy(
+        &self,
+        image: &ID3D11Texture2D,
+        frame: &mut Frame,
+        rotation: Rotation,
+    ) -> Result<()> {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        unsafe {
+            self.context.CopySubresourceRegion(
+                &self.staging,
+                0,
+                0,
+                0,
+                0,
+                image,
+                0,
+                Some(&self.region),
+            );
+            self.context
+                .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let rows = self.region.bottom - self.region.top;
+            let bytes = slice::from_raw_parts(
+                mapped.pData.cast::<u8>(),
+                mapped.RowPitch as usize * rows as usize,
+            );
+            let result = frame.copy_region(bytes, mapped.RowPitch as usize, rotation);
+            self.context.Unmap(&self.staging, 0);
+            result
+        }
+    }
+}
+
+pub(super) fn output_for(
+    target: &Target,
+) -> Result<(IDXGIAdapter1, IDXGIOutput, DXGI_OUTPUT_DESC, IntSize)> {
+    let (handle, device_name, bounds) = target.display.identity();
+    // Wait for the hide operation to reach the compositor before opening a fresh duplication.
+    unsafe {
+        DwmFlush()?;
+    }
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
+    let (adapter, output, desc) = (0..)
+        .map_while(|i| unsafe { factory.EnumAdapters1(i).ok() })
+        .find_map(|adapter| {
+            let (output, desc) = (0..)
+                .map_while(|i| unsafe { adapter.EnumOutputs(i).ok() })
+                .find_map(|output| {
+                    let desc = unsafe { output.GetDesc().ok()? };
+                    let r = desc.DesktopCoordinates;
+                    (desc.AttachedToDesktop.as_bool()
+                        && desc.Monitor.0 as usize == handle
+                        && desc.DeviceName == device_name
+                        && [r.left, r.top, r.right, r.bottom] == bounds)
+                        .then_some((output, desc))
+                })?;
+            Some((adapter, output, desc))
+        })
+        .context("Исходный монитор отключён или изменился")?;
+    let size = IntSize::from_wh(
+        (bounds[2] - bounds[0]).try_into()?,
+        (bounds[3] - bounds[1]).try_into()?,
+    )
+    .context("Недопустимый размер дисплея")?;
+    ensure!(
+        target.expected_size.is_none_or(|s| s == size),
+        "Изменился размер дисплея"
+    );
+
+    Ok((adapter, output, desc, size))
 }
