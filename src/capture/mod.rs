@@ -8,6 +8,8 @@ use anyhow::Result;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+pub(crate) use macos::cursor_location as mac_cursor_location;
+#[cfg(target_os = "macos")]
 pub(crate) fn mac_display_at_cursor() -> Result<u32> {
     macos::display_at_cursor()
 }

@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn selected_stroke_width_keeps_its_marker() {
+    let mut editor = sample_editor(1024, 680);
+    editor.press(Point::new(90., 100.), 6.);
+    editor.release(Point::new(700., 480.));
+    editor.apply(EditAction::Width);
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(1024, 680).unwrap();
+    preview
+        .render(&mut canvas, &mut Fonts::default(), &editor, "", 1.)
+        .unwrap();
+    let selected = preview
+        .buttons()
+        .find(|button| button.target.group == Some(Group::Popup) && button.selected)
+        .unwrap();
+    let r = selected.target.bounds;
+    let x = center(r).x as u32;
+    let bottom = r.bottom() as u32;
+    assert_ne!(canvas.pixel(x, bottom - 4), canvas.pixel(x, bottom - 7));
+}
+
+#[test]
 fn selected_tool_has_an_accent_background_without_a_side_marker() {
     let mut editor = editor();
     editor.press(Point::new(100., 90.), 6.);

@@ -75,18 +75,6 @@ impl Painter<'_> {
                     true,
                     active,
                 );
-                if active {
-                    self.fill(
-                        rect(
-                            r.left() + 12. * s,
-                            r.bottom() - 3. * s,
-                            r.width() - 24. * s,
-                            3. * s,
-                        ),
-                        1.5,
-                        accent,
-                    );
-                }
             }
             Style::Link => {
                 self.fill(r, 8., bg);

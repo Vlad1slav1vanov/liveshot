@@ -19,6 +19,10 @@ fn context(busy: Occupied, status: Option<&Status>) -> Context {
         },
         automatic: true,
         audio: Default::default(),
+        show_cursor: true,
+        highlight_cursor: false,
+        show_clicks: false,
+        clicks_unavailable: false,
         conflict: false,
     }
 }
@@ -271,6 +275,43 @@ fn identical_inputs_skip_menu_construction_but_labels_and_warnings_refresh() {
 }
 
 #[test]
+fn recording_badge_follows_live_frames_across_stop_failure_and_restart() {
+    let mut menu = State::default();
+    for (id, is_gif) in [(1, true), (2, false)] {
+        let mut status = Status {
+            id,
+            is_gif,
+            stage: Stage::Countdown(3),
+            timer: None,
+            audio: None,
+        };
+        for stage in [Stage::Countdown(3), Stage::Starting] {
+            status.stage = stage;
+            update(&mut menu, Occupied::Free, Some(&status));
+            assert!(!menu.view.recording);
+        }
+        status.stage.started();
+        for time in ["00:00", "00:01"] {
+            status.timer = Some(time.into());
+            update(&mut menu, Occupied::Free, Some(&status));
+            assert!(menu.view.recording);
+            assert!(menu.view.title.contains(time));
+        }
+        status.stage.stop(false);
+        update(&mut menu, Occupied::Free, Some(&status));
+        assert!(!menu.view.recording);
+        menu.sync(
+            context(Occupied::Free, None),
+            [None; SHORTCUT_COUNT],
+            "Ошибка сохранения",
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(!menu.view.recording);
+    }
+}
+
+#[test]
 #[ignore = "release measurement of unchanged menu inputs"]
 fn measure_menu_updates() {
     const N: usize = 120;
@@ -307,5 +348,134 @@ fn measure_menu_updates() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn effects_follow_the_capture_stage_and_keep_stop_first_on_one_or_two_displays() {
+    use Command::*;
+    let labels = [None; SHORTCUT_COUNT];
+    let mut menu = State::default();
+    let mut ctx = context(Occupied::Free, None);
+    ctx.show_clicks = true;
+    menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    let idle = menu.view.revision;
+    assert!(menu.accepts(idle, ToggleClicks) && menu.accepts(idle, ToggleHighlight));
+    assert!(menu.view.rows.iter().any(|r| r.label == "GIF и видео"));
+    for is_gif in [true, false] {
+        for safe in [false, true] {
+            ctx.gate.safe_settings = safe;
+            for stage in [
+                Stage::Countdown(3),
+                Stage::Starting,
+                Stage::Capturing,
+                Stage::Finishing {
+                    exit_requested: false,
+                },
+            ] {
+                ctx.gate.status = Some(Status {
+                    id: 8,
+                    is_gif,
+                    stage,
+                    timer: None,
+                    audio: None,
+                });
+                menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+                assert!(!menu.accepts(idle, ToggleClicks));
+                let rev = menu.view.revision;
+                assert_eq!(menu.accepts(rev, ToggleClicks), stage == Stage::Capturing);
+                assert_eq!(
+                    menu.accepts(rev, ToggleHighlight),
+                    stage == Stage::Capturing
+                );
+                if stage != Stage::Capturing {
+                    continue;
+                }
+                assert_eq!(menu.accepts(rev, Settings), safe);
+                assert_eq!(
+                    menu.view.rows[0].action,
+                    Some(if is_gif { StopGif } else { StopVideo })
+                );
+                let rows = &menu.view.rows;
+                let position = |name| rows.iter().position(|r| r.label == name).unwrap();
+                let highlight = position("Подсвечивать курсор");
+                let clicks = position("Показывать клики");
+                assert!(position("Сейчас и для следующих записей") < highlight);
+                assert!(highlight < clicks && clicks < position("Для следующего видео"));
+                assert_eq!(rows[highlight].checked, Some(false));
+                assert_eq!(rows[clicks].checked, Some(true));
+                ctx.gate.status.as_mut().unwrap().timer = Some("00:02".into());
+                menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+                assert!(menu.accepts(rev, ToggleClicks));
+                ctx.highlight_cursor = true;
+                menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+                assert!(!menu.accepts(rev, ToggleClicks));
+                let old = menu.view.revision;
+                ctx.gate.status.as_mut().unwrap().id += 1;
+                menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+                assert!(!menu.accepts(old, ToggleHighlight));
+                ctx.highlight_cursor = false;
+            }
+        }
+    }
+}
+
+#[test]
+fn paused_and_unavailable_effects_keep_the_saved_checkmarks() {
+    let labels = [None; SHORTCUT_COUNT];
+    let mut menu = State::default();
+    let mut ctx = context(
+        Occupied::Free,
+        Some(&Status {
+            id: 9,
+            is_gif: true,
+            stage: Stage::Capturing,
+            audio: None,
+            timer: None,
+        }),
+    );
+    ctx.show_clicks = true;
+    ctx.show_cursor = false;
+    menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    assert!(
+        menu.view
+            .rows
+            .iter()
+            .any(|r| r.label.contains("приостановлены"))
+    );
+    assert!(!menu.accepts(menu.view.revision, Command::RetryClicks));
+    ctx.show_cursor = true;
+    ctx.clicks_unavailable = true;
+    menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    assert!(menu.accepts(menu.view.revision, Command::RetryClicks));
+    assert!(
+        menu.view
+            .rows
+            .iter()
+            .any(|r| r.label.contains("Клики недоступны"))
+    );
+    menu.profile_error = "Не удалось сохранить настройки".into();
+    menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    assert_eq!(menu.view.rows[1].label, menu.profile_error);
+    assert!(
+        menu.view
+            .rows
+            .iter()
+            .any(|r| r.action == Some(Command::ToggleClicks) && r.checked == Some(true))
+    );
+    #[cfg(target_os = "macos")]
+    {
+        // AppKit has optimistically cleared a checkmark a second time.
+        menu.invalidate();
+        let mut checked = false;
+        menu.sync(ctx, labels, "", |view| {
+            checked = view
+                .rows
+                .iter()
+                .any(|r| r.action == Some(Command::ToggleClicks) && r.checked == Some(true));
+            Ok(())
+        })
+        .unwrap();
+        assert!(checked);
     }
 }

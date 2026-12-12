@@ -143,6 +143,20 @@ fn selection_pointer(window: &Window, frame: &crate::capture::Capture) -> Option
 }
 
 impl WindowUi {
+    #[cfg(windows)]
+    pub(crate) fn with_app_icon(
+        attrs: winit::window::WindowAttributes,
+    ) -> Result<winit::window::WindowAttributes> {
+        use winit::{
+            platform::windows::{IconExtWindows, WindowAttributesExtWindows},
+            window::Icon,
+        };
+        let icon = Icon::from_resource(crate::graphics::icons::APP, None)?;
+        Ok(attrs
+            .with_window_icon(Some(icon.clone()))
+            .with_taskbar_icon(Some(icon)))
+    }
+
     pub(crate) fn preload_editor_fonts(scale: f32) -> Fonts {
         Fonts::preload(["#0123456789ABCDEF"], 14. * scale)
     }
@@ -205,14 +219,7 @@ impl WindowUi {
         }
         #[cfg(windows)]
         if attrs.decorations {
-            use winit::{
-                platform::windows::{IconExtWindows, WindowAttributesExtWindows},
-                window::Icon,
-            };
-            let icon = Icon::from_resource(crate::graphics::icons::APP, None)?;
-            attrs = attrs
-                .with_window_icon(Some(icon.clone()))
-                .with_taskbar_icon(Some(icon));
+            attrs = Self::with_app_icon(attrs)?;
         }
         #[cfg(target_os = "linux")]
         {

@@ -363,6 +363,8 @@ fn themes_follow_system_only_when_selected_and_focus_has_a_separate_shape() {
     let y = active.bounds.top() as u32 + 10;
     assert_ne!(canvas.pixel(x, y), original.pixel(x, y));
     assert_eq!(canvas.pixel(x + 30, y), original.pixel(x + 30, y));
+    // Include the last recording controls in documentation previews.
+    let mut canvas = Pixmap::new(720, 690).unwrap();
     for (page, name) in PAGES {
         for dark in [false, true] {
             view.page = *page;

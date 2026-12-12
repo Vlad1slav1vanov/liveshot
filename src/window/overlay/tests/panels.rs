@@ -294,11 +294,10 @@ fn compact_toolbar_is_available_for_centered_selections() {
                     mode == CaptureMode::Snapshot,
                     "{mode:?} at {x},{y}"
                 );
-                assert_eq!(
-                    bar.warning.is_some(),
-                    mode != CaptureMode::Snapshot,
-                    "{mode:?} at {x},{y}"
-                );
+                assert!(bar.hint.is_none());
+                if mode != CaptureMode::Snapshot {
+                    assert_eq!(bar.surfaces().into_iter().flatten().count(), 2);
+                }
                 for panel in bar.surfaces().into_iter().flatten() {
                     assert!(
                         layout

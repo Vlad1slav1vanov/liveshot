@@ -1,30 +1,30 @@
 use super::{Request, TrayEvent, View};
 use crate::{capture::RecordingDisplay, graphics::icons, model::Command};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     io,
     mem::size_of,
     ptr::{null, null_mut},
 };
 use windows_sys::{
     Win32::{
-        Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, WPARAM},
-        System::{
-            LibraryLoader::GetModuleHandleW,
-            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
-        },
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
         UI::{Shell::*, WindowsAndMessaging::*},
     },
     w,
 };
 
 const CLICK: u32 = WM_APP + 1;
+const ICON_ID: u32 = 1;
+
 pub struct TrayIcon {
     window: HWND,
     state: RefCell<View>,
-    light_icon: HICON,
-    dark_icon: HICON,
+    menu_open: Cell<bool>,
+    menu_closed: Cell<Option<u32>>,
+    idle_icon: HICON,
     recording_icon: HICON,
     taskbar_created: u32,
     emit: Box<dyn Fn(TrayEvent)>,
@@ -53,14 +53,14 @@ pub fn tray(emit: impl Fn(TrayEvent) + 'static) -> Result<Box<TrayIcon>> {
         let mut tray = Box::new(TrayIcon {
             window,
             state: RefCell::default(),
-            light_icon: null_mut(),
-            dark_icon: null_mut(),
+            menu_open: Cell::new(false),
+            menu_closed: Cell::new(None),
+            idle_icon: null_mut(),
             recording_icon: null_mut(),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             emit: Box::new(emit),
         });
-        tray.light_icon = load_icon(icons::TRAY_LIGHT)?;
-        tray.dark_icon = load_icon(icons::TRAY_DARK)?;
+        tray.idle_icon = load_icon(icons::APP)?;
         tray.recording_icon = load_icon(icons::TRAY_RECORDING)?;
 
         let state = std::ptr::from_ref(tray.as_ref()) as usize;
@@ -93,34 +93,43 @@ fn load_icon(resource: u16) -> Result<HICON> {
     Ok(icon)
 }
 
-fn system_uses_light_theme() -> bool {
-    let mut value = 0u32;
-    let mut size = size_of::<u32>() as u32;
-    let result = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("SystemUsesLightTheme"),
-            RRF_RT_REG_DWORD,
-            null_mut(),
-            std::ptr::from_mut(&mut value).cast(),
-            &mut size,
-        )
-    };
-    result != ERROR_SUCCESS || value != 0
-}
-
 impl TrayIcon {
+    pub(crate) fn contains(&self, point: POINT, time: u32) -> bool {
+        // A button event may be delivered after the modal menu has closed.
+        if self.menu_open.get()
+            || self
+                .menu_closed
+                .get()
+                .is_some_and(|end| end.wrapping_sub(time) < 1000)
+        {
+            return true;
+        }
+        let id = NOTIFYICONIDENTIFIER {
+            cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+            hWnd: self.window,
+            uID: ICON_ID,
+            ..Default::default()
+        };
+        let mut bounds = RECT::default();
+        (unsafe { Shell_NotifyIconGetRect(&id, &mut bounds) } == 0)
+            && (bounds.left..bounds.right).contains(&point.x)
+            && (bounds.top..bounds.bottom).contains(&point.y)
+    }
+
     pub fn copy_image(&self, image: &tiny_skia::Pixmap) -> Result<()> {
         crate::controls::clipboard::copy_image(self.window, image)
     }
 
     pub fn update(&self, state: &View) -> Result<()> {
-        self.state.replace(state.clone());
-        ensure!(
-            unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data()) } != 0,
-            "Не удалось обновить значок трея"
-        );
+        let previous = self.state.replace(state.clone());
+        let mut data = self.data();
+        if previous.recording == state.recording {
+            data.uFlags = NIF_TIP;
+        }
+        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
+            self.state.replace(previous);
+            bail!("Не удалось обновить значок трея");
+        }
         Ok(())
     }
 
@@ -129,15 +138,13 @@ impl TrayIcon {
         let mut data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.window,
-            uID: 1,
+            uID: ICON_ID,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: CLICK,
             hIcon: if state.recording {
                 self.recording_icon
-            } else if system_uses_light_theme() {
-                self.light_icon
             } else {
-                self.dark_icon
+                self.idle_icon
             },
             ..Default::default()
         };
@@ -191,6 +198,7 @@ impl TrayIcon {
                 }
             }
             SetForegroundWindow(self.window);
+            let was_open = self.menu_open.replace(true);
             let id = TrackPopupMenu(
                 menu,
                 TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -200,6 +208,8 @@ impl TrayIcon {
                 self.window,
                 null(),
             );
+            self.menu_open.set(was_open);
+            self.menu_closed.set(Some(GetMessageTime() as u32));
             DestroyMenu(menu);
             PostMessageW(self.window, WM_NULL, 0, 0);
             if id > 0
@@ -260,10 +270,6 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
-    if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED) {
-        unsafe { Shell_NotifyIconW(NIM_MODIFY, &tray.data()) };
-    }
-
     unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
 }
 
@@ -274,7 +280,7 @@ impl Drop for TrayIcon {
             Shell_NotifyIconW(NIM_DELETE, &self.data());
             DestroyWindow(self.window);
 
-            for icon in [self.light_icon, self.dark_icon, self.recording_icon] {
+            for icon in [self.idle_icon, self.recording_icon] {
                 if !icon.is_null() {
                     DestroyIcon(icon);
                 }

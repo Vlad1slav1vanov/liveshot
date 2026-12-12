@@ -29,6 +29,7 @@ impl SizeDigits {
                 ch,
                 13. * scale,
                 LIGHT,
+                false,
             );
             tiles.push(tile);
         }

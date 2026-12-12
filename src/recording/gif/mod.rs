@@ -11,6 +11,7 @@ pub(crate) use macos::Region;
 #[cfg(windows)]
 pub(crate) use windows::Region;
 
+use super::effects::Effects;
 use anyhow::Result;
 use std::{
     io::Write,
@@ -22,6 +23,7 @@ use std::{
 pub(crate) fn save(
     region: Region,
     show_cursor: bool,
+    effects: Effects,
     dir: &std::path::Path,
     stop: &Receiver<Instant>,
     started: impl FnOnce(Instant),
@@ -33,7 +35,7 @@ pub(crate) fn save(
         let read = windows::open(region, show_cursor)?;
         #[cfg(target_os = "macos")]
         let read = region.open(show_cursor)?;
-        duration = write_frames(output, size, stop, read, started)?;
+        duration = write_frames(output, size, stop, &effects, read, started)?;
         Ok(())
     })?;
     Ok(super::Saved {
@@ -69,6 +71,7 @@ fn write_frames(
     output: &mut dyn Write,
     (width, height): (u32, u32),
     stop: &Receiver<Instant>,
+    effects: &Effects,
     mut read_frame: impl FnMut(&mut Vec<u8>) -> Result<bool>,
     started: impl FnOnce(Instant),
 ) -> Result<Duration> {
@@ -77,7 +80,7 @@ fn write_frames(
     let first = first_frame(Instant::now() + FIRST_FRAME_TIMEOUT, || {
         read_frame(&mut pixels)
     })?;
-    gif.push_frame(&mut pixels, Duration::ZERO)?;
+    gif.push_capture(&mut pixels, true, &effects.sample(first), first, first)?;
     started(first);
 
     let mut captured_at = first;
@@ -96,9 +99,13 @@ fn write_frames(
                 {
                     break stopped_at;
                 }
-                if frame? {
-                    gif.push_frame(&mut pixels, captured_at.duration_since(first))?;
-                }
+                gif.push_capture(
+                    &mut pixels,
+                    frame?,
+                    &effects.sample(captured_at),
+                    captured_at,
+                    first,
+                )?;
                 if let Some(stopped_at) = stopping {
                     break stopped_at;
                 }

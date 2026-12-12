@@ -1,3 +1,4 @@
+pub(crate) mod effects;
 pub(crate) mod gif;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -5,6 +6,7 @@ mod macos;
 pub(crate) mod mp4;
 #[cfg(any(windows, target_os = "macos"))]
 mod outcome;
+mod paint;
 mod stage;
 #[cfg(any(windows, target_os = "macos"))]
 mod worker;

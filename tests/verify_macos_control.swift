@@ -10,7 +10,11 @@ func require(_ condition: Bool, _ message: String) throws {
     if !condition { throw VerificationError(description: message) }
 }
 
-func verify(_ path: String, hasAudio: Bool) async throws {
+enum Fixture {
+    case colors, effects, motion
+}
+
+func verify(_ path: String, _ fixture: Fixture, hasAudio: Bool, width: Int, height: Int) async throws {
     let asset = AVURLAsset(url: URL(fileURLWithPath: path))
     let videoTracks = try await asset.loadTracks(withMediaType: .video)
     let audioTracks = try await asset.loadTracks(withMediaType: .audio)
@@ -34,13 +38,31 @@ func verify(_ path: String, hasAudio: Bool) async throws {
         guard let image = CMSampleBufferGetImageBuffer(sample) else {
             throw VerificationError(description: "Missing decoded image")
         }
-        try require(CVPixelBufferGetWidth(image) == 128 && CVPixelBufferGetHeight(image) == 96, "Unexpected dimensions")
+        try require(CVPixelBufferGetWidth(image) == width && CVPixelBufferGetHeight(image) == height, "Unexpected dimensions")
         try require(CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess, "Cannot read pixels")
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
         let bgra = CVPixelBufferGetBaseAddress(image)!.assumingMemoryBound(to: UInt8.self)
-        let red = bgra[2] > 200 && bgra[0] < 30
-        let blue = bgra[0] > 200 && bgra[2] < 30
-        try require(frames < 15 ? red : blue, "Wrong decoded frame color")
+        let stride = CVPixelBufferGetBytesPerRow(image)
+        func red(_ x: Int, _ y: Int) -> UInt8 { bgra[y * stride + x * 4 + 2] }
+        switch fixture {
+        case .colors:
+            let isRed = bgra[2] > 200 && bgra[0] < 30
+            let isBlue = bgra[0] > 200 && bgra[2] < 30
+            try require(frames < 15 ? isRed : isBlue, "Wrong decoded frame color")
+        case .effects:
+            // The final row and column duplicate the cropped 601 by 401 picture.
+            for x in 600...601 {
+                try require((red(x, 0) > 45) == (frames < 6 || frames >= 25), "Wrong top edge at \(frames)")
+                for y in 400...401 {
+                    try require((red(x, y) > 45) == (15..<20).contains(frames), "Wrong bottom edge at \(frames)")
+                }
+            }
+            let ring = (205...230).contains { red($0, 0) > 30 }
+            try require(ring == ((10..<20).contains(frames) || frames == 29), "Ring mismatch at \(frames)")
+        case .motion:
+            let x = 400 + frames * 1000 / 30 / 2
+            try require(red(x + 2, 302) > 120, "Missing pointer marker at \(frames)")
+        }
         frames += 1
     }
     try require(reader.status == .completed && frames == 30, "Incomplete video")
@@ -78,9 +100,23 @@ func verify(_ path: String, hasAudio: Bool) async throws {
 }
 
 do {
-    try require(CommandLine.arguments.count == 3, "Expected the silent and sound control clips")
-    try await verify(CommandLine.arguments[1], hasAudio: false)
-    try await verify(CommandLine.arguments[2], hasAudio: true)
+    var clips = Array(CommandLine.arguments.dropFirst())
+    switch clips.first {
+    case "--effects":
+        try require(clips.count == 2, "Expected the effects clip")
+        try await verify(clips[1], .effects, hasAudio: false, width: 602, height: 402)
+    case "--motion":
+        try require(clips.count == 9, "Expected four motion clips per resolution")
+        for (i, path) in clips.dropFirst().enumerated() {
+            let scale = i < 4 ? 1 : 2
+            try await verify(path, .motion, hasAudio: true, width: 1920 * scale, height: 1080 * scale)
+        }
+    default:
+        if clips.first == "--controls" { clips.removeFirst() }
+        try require(clips.count == 2, "Expected the silent and sound control clips")
+        try await verify(clips[0], .colors, hasAudio: false, width: 128, height: 96)
+        try await verify(clips[1], .colors, hasAudio: true, width: 128, height: 96)
+    }
 } catch {
     FileHandle.standardError.write(Data("\(error)\n".utf8))
     exit(1)

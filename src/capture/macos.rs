@@ -21,7 +21,7 @@ use objc2_screen_capture_kit::{
 use std::sync::mpsc;
 use tiny_skia::Pixmap;
 
-fn cursor_location() -> Result<CGPoint> {
+pub(crate) fn cursor_location() -> Result<CGPoint> {
     let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
         .ok()
         .context("Cannot locate pointer")?;

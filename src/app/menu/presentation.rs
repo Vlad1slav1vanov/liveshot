@@ -25,6 +25,10 @@ pub(super) struct Context {
     pub gate: Availability,
     pub automatic: bool,
     pub audio: AudioSources,
+    pub show_cursor: bool,
+    pub highlight_cursor: bool,
+    pub show_clicks: bool,
+    pub clicks_unavailable: bool,
     pub conflict: bool,
 }
 
@@ -66,6 +70,34 @@ pub(super) fn build(ctx: &Context, labels: [Option<&str>; SHORTCUT_COUNT], notic
         label,
         ..Default::default()
     };
+    let effects = |menu: &mut View, capturing: bool| {
+        let label = if capturing && ctx.show_cursor {
+            "Сейчас и для следующих записей"
+        } else {
+            "GIF и видео"
+        };
+        menu.rows.push(header(label.into()));
+        if !ctx.show_cursor {
+            menu.rows
+                .push(header("Эффекты приостановлены до записи с курсором".into()));
+        }
+        for (command, label, checked) in [
+            (ToggleHighlight, "Подсвечивать курсор", ctx.highlight_cursor),
+            (ToggleClicks, "Показывать клики", ctx.show_clicks),
+        ] {
+            menu.rows.push(Row {
+                checked: Some(checked),
+                ..item(command, label)
+            });
+        }
+        if capturing && ctx.clicks_unavailable {
+            menu.rows.push(header(
+                "Клики недоступны · нет доступа к событиям мыши".into(),
+            ));
+            menu.rows.push(item(RetryClicks, "Повторить подключение"));
+        }
+        menu.rows.push(Row::default());
+    };
     if let Some(status) = &ctx.gate.status {
         let (format, command, stop) = if status.is_gif {
             ("GIF", StopGif, "Остановить GIF")
@@ -96,6 +128,10 @@ pub(super) fn build(ctx: &Context, labels: [Option<&str>; SHORTCUT_COUNT], notic
         if !notice.is_empty() {
             menu.rows.insert(1, header(notice.to_owned()));
         }
+        if status.stage == Stage::Capturing {
+            menu.rows.push(Row::default());
+            effects(&mut menu, true);
+        }
         if let Some(audio) = status.audio {
             let on = |yes| if yes { "вкл." } else { "выкл." };
             menu.rows.push(header(format!(
@@ -104,7 +140,9 @@ pub(super) fn build(ctx: &Context, labels: [Option<&str>; SHORTCUT_COUNT], notic
                 on(audio.system)
             )));
         }
-        menu.rows.push(Row::default());
+        if status.audio.is_some() || status.stage != Stage::Capturing {
+            menu.rows.push(Row::default());
+        }
     } else if !available {
         menu.rows.push(header(ctx.gate.busy.reason().into()));
         menu.rows.push(Row::default());
@@ -129,6 +167,12 @@ pub(super) fn build(ctx: &Context, labels: [Option<&str>; SHORTCUT_COUNT], notic
             .push(header(format!("Меню может попасть в кадр · {stop}")));
     }
     menu.rows.push(Row::default());
+    if ctx.gate.status.is_none() {
+        if !notice.is_empty() {
+            menu.rows.push(header(notice.to_owned()));
+        }
+        effects(&mut menu, false);
+    }
     menu.rows.push(header("Для следующего видео".into()));
     for (input, label) in [
         (AudioInput::Microphone, "Микрофон"),

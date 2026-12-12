@@ -65,10 +65,13 @@ fn adjacent_hover_and_press_leave_a_gap_beside_the_focused_tab() {
                 let canvas = &screen.canvas;
                 let bg = canvas.pixel(0, y);
                 let focus = canvas.pixel(x(2.), y);
-                let line = (center(&active).x as u32, active.bounds.bottom() as u32 - 2);
-                let underline = canvas.pixel(line.0, line.1);
+                let cx = center(&active).x as u32;
+                let bottom = active.bounds.bottom() as u32;
+                let fill = canvas.pixel(cx, bottom - 8);
                 assert_ne!(focus, bg);
-                assert_ne!(underline, canvas.pixel(line.0, line.1 - 5));
+                assert_ne!(fill, bg);
+                assert_ne!(focus, fill);
+                assert_eq!(canvas.pixel(cx, bottom - 2), fill);
                 for pressed in [false, true] {
                     if pressed {
                         screen.state.press(Some(other));
@@ -78,7 +81,46 @@ fn adjacent_hover_and_press_leave_a_gap_beside_the_focused_tab() {
                     assert_eq!(canvas.pixel(x(2.), y), focus);
                     assert_eq!(canvas.pixel(x(5.), y), bg);
                     assert_ne!(canvas.pixel(x(10.), y), bg);
-                    assert_eq!(canvas.pixel(line.0, line.1), underline);
+                    assert_eq!(canvas.pixel(cx, bottom - 2), fill);
+                    let ox = center(&other).x as u32;
+                    assert_eq!(canvas.pixel(ox, bottom - 2), canvas.pixel(ox, bottom - 8));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn selected_tab_draws_the_centered_semibold_label_at_minimum_width() {
+    let mut screen = Screen::new(384, 68, 1.);
+    for &(page, name) in PAGES {
+        screen.view.page = page;
+        let tabs = screen.draw(None);
+        let tab = tabs.iter().find(|t| t.action == Action::Tab(page)).unwrap();
+        let bounds = tab.bounds;
+        let layout = screen.fonts.heading_layout(name, TAB_FONT_SIZE);
+        let at = Point::new(
+            bounds.left() + (bounds.width() - layout.width()) / 2.,
+            bounds.top() + (bounds.height() - 1.25 * TAB_FONT_SIZE) / 2.,
+        );
+        let mut glyphs = Pixmap::new(384, 68).unwrap();
+        screen
+            .fonts
+            .draw_layout(&mut glyphs.as_mut(), at, &layout, [255; 3], None);
+        let fill = screen
+            .canvas
+            .pixel(center(tab).x as u32, bounds.top() as u32 + 5);
+        for y in bounds.top() as u32 + 9..bounds.bottom() as u32 - 9 {
+            // A centered tab can start halfway through a pixel. Compare
+            // glyphs only over the solid fill, excluding the blended edge.
+            for x in bounds.left().ceil() as u32..bounds.right() as u32 {
+                let alpha = glyphs.pixel(x, y).unwrap().alpha();
+                if alpha == 0 || alpha > 8 {
+                    assert_eq!(
+                        screen.canvas.pixel(x, y) != fill,
+                        alpha > 0,
+                        "{name} at {x},{y}"
+                    );
                 }
             }
         }
@@ -167,6 +209,79 @@ fn toggle_hover_and_press_only_tint_the_track() {
             screen.draw(None);
             assert_eq!(screen.state.release(None), None);
             assert_eq!(screen.canvas, idle);
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn keyboard_scrolls_to_both_recording_effects_and_accepts_mouse_input() {
+    let mut screen = Screen::new(384, 280, 1.);
+    screen.view.page = Recording;
+    screen.state.keyboard_focus(Some(Action::Tab(Recording)));
+    screen.draw(None);
+    for change in [ProfileChange::HighlightCursor, ProfileChange::ShowClicks] {
+        let action = Action::Setting(Set::Profile(change));
+        for _ in 0..screen.view.stops.len() {
+            screen.key(NamedKey::Tab, false);
+            if screen.state.focus == Some(action) {
+                break;
+            }
+        }
+        let hits = screen.draw(None);
+        assert!(screen.view.scroll > 0.);
+        assert_eq!(screen.state.focus, Some(action));
+        let toggle = hits.iter().find(|t| t.action == action).unwrap();
+        assert_eq!(toggle.bounds.height(), 36.);
+        assert_eq!(
+            screen.key(NamedKey::Space, false),
+            KeyOutcome::Action(action)
+        );
+        assert_eq!(screen.key(NamedKey::Space, true), KeyOutcome::Consumed);
+        let target = target_at(&hits, center(toggle));
+        screen.state.press(target);
+        assert_eq!(screen.state.release(target.map(|t| t.action)), Some(action));
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn effects_keep_saved_values_and_use_the_recording_cursor_for_the_pause_hint() {
+    let mut screen = Screen::new(720, 780, 1.);
+    screen.view.page = Recording;
+    screen.data.profile.show_clicks = true;
+    for (running, saved, paused) in [
+        (None, false, true),
+        (Some(true), false, false),
+        (Some(false), true, true),
+        (None, true, false),
+    ] {
+        screen.view.recording_cursor = running;
+        screen.data.profile.show_cursor = saved;
+        screen.draw(None);
+        let rows = &screen.view.cache.as_ref().unwrap().layout.rows;
+        let hint = rows.iter().any(|r| {
+            matches!(&r.item, layout::Item::Text(label, _)
+            if label.as_str() == "Эффекты приостановлены до записи с курсором")
+        });
+        assert_eq!(hint, paused);
+        assert_eq!(
+            rows.iter().any(|r| matches!(&r.item, layout::Item::Text(label, _)
+                if label.as_str() == "Эффекты действуют сразу и сохраняются для следующих записей")),
+            running == Some(true)
+        );
+        for (change, enabled) in [
+            (ProfileChange::HighlightCursor, false),
+            (ProfileChange::ShowClicks, true),
+        ] {
+            let toggle = rows
+                .iter()
+                .filter_map(|row| row.button())
+                .find(|(_, b)| b.action == Action::Setting(Set::Profile(change)))
+                .unwrap()
+                .1;
+            assert!(toggle.enabled);
+            assert!(matches!(toggle.style, layout::Style::Toggle(value) if value == enabled));
         }
     }
 }

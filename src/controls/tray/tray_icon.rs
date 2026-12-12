@@ -1,5 +1,5 @@
 use super::{ITEMS, TrayEvent};
-use crate::graphics::icons::png_rgba;
+use crate::graphics::icons;
 pub(crate) use ::tray_icon::TrayIcon;
 use ::tray_icon::{
     Icon, TrayIconBuilder,
@@ -19,8 +19,7 @@ pub fn tray(emit: impl Fn(TrayEvent) + Send + Sync + 'static) -> Result<TrayIcon
         }
     })));
 
-    let image = include_bytes!("../../../assets/icons/tray-dark.png");
-    let (rgba, width, height) = png_rgba(image)?;
+    let (rgba, width, height) = icons::png_rgba(icons::TRAY)?;
     let icon = Icon::from_rgba(rgba, width, height)?;
     let tray = TrayIconBuilder::new()
         .with_tooltip("Liveshot")

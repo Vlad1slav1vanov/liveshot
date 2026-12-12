@@ -73,7 +73,7 @@ impl App {
             origin.y + ((size.height - height - 36.) * scale * 0.5) as i32,
         );
         let attrs = Window::default_attributes()
-            .with_title("Liveshot · Настройки следующей записи")
+            .with_title("Liveshot · Настройки во время записи")
             .with_resizable(false)
             .with_content_protected(true)
             .with_min_inner_size(LogicalSize::new(384., 296.))
@@ -82,7 +82,7 @@ impl App {
         #[cfg(target_os = "macos")]
         let attrs = attrs.with_position(position.to_logical::<f64>(scale));
         #[cfg(windows)]
-        let attrs = attrs.with_position(position);
+        let attrs = WindowUi::with_app_icon(attrs.with_position(position))?;
         let window = el.create_window(attrs)?;
         ensure!(inside(&window, target), "Нет места для настроек вне записи");
         #[cfg(target_os = "macos")]
@@ -104,6 +104,7 @@ impl App {
             ui.window.set_title("Liveshot · Настройки");
             ui.window.set_content_protected(false);
             ui.window.set_resizable(true);
+            ui.window.request_redraw();
             #[cfg(target_os = "macos")]
             let _ = set_movable(&ui.window, true);
         }

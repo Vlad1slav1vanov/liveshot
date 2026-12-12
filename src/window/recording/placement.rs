@@ -71,6 +71,19 @@ impl Placement {
             .size())
     }
 
+    pub(crate) fn effect_area(&self) -> Result<crate::recording::effects::Area> {
+        let display = self
+            .original
+            .context("Исходный дисплей записи недоступен")?;
+        Ok(crate::recording::effects::Area::new(
+            display.id,
+            display.bounds,
+            self.region
+                .unwrap_or_else(|| display.bounds.size().to_int_rect(0, 0)),
+            display.scale as f32,
+        ))
+    }
+
     pub(super) fn area(&self) -> Option<IntRect> {
         let display = self.original?.bounds;
         let Some(rect) = self.region else {

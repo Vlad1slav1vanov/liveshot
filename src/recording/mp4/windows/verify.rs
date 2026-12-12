@@ -1,15 +1,62 @@
 use super::*;
 use std::path::PathBuf;
 
-pub(in crate::recording::mp4) fn controls(clips: &[PathBuf; 2]) -> Result<()> {
-    let api = MediaFoundation::open()?;
+fn open_reader(api: &MediaFoundation, path: &Path) -> Result<IMFSourceReader> {
     type OpenReader = unsafe extern "system" fn(*const u16, Object, *mut Object) -> HRESULT;
     let open: OpenReader = unsafe { *api._read_write.get(b"MFCreateSourceReaderFromURL\0")? };
+    let url: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    object(|out| unsafe { open(url.as_ptr(), ptr::null_mut(), out) })
+}
+
+pub(in crate::recording::mp4) fn effects(path: &Path) -> Result<()> {
+    let api = MediaFoundation::open()?;
+    let reader = open_reader(&api, path)?;
+    let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+    unsafe {
+        let native = reader.GetNativeMediaType(video, 0)?;
+        ensure!(native.GetUINT64(&MF_MT_FRAME_SIZE)? == (602u64 << 32 | 402));
+        reader.SetCurrentMediaType(
+            video,
+            None,
+            &api.media_type(&MFMediaType_Video, &MFVideoFormat_NV12)?,
+        )?;
+    }
+    let mut frame = 0;
+    read_samples(&reader, video, |pts, bytes| {
+        ensure!((pts - frame * SECOND / 30).abs() < SECOND / 500);
+        // Both probes are on the first luma row, independent of native pitch.
+        ensure!(bytes.len() >= 602);
+        for y in &bytes[600..602] {
+            ensure!((*y > 45) != (6..25).contains(&frame));
+        }
+        let ring = bytes[205..231].iter().any(|&y| y > 30);
+        ensure!(ring == ((10..20).contains(&frame) || frame == 29));
+        frame += 1;
+        Ok(())
+    })?;
+    ensure!(frame == 30);
+    Ok(())
+}
+
+pub(in crate::recording::mp4) fn controls(clips: &[PathBuf; 2]) -> Result<()> {
+    verify(clips, false)
+}
+
+pub(in crate::recording::mp4) fn motion(clips: &[PathBuf]) -> Result<()> {
+    ensure!(clips.len() == 8);
+    verify(clips, true)
+}
+
+fn verify(clips: &[PathBuf], motion: bool) -> Result<()> {
+    let api = MediaFoundation::open()?;
     for (index, path) in clips.iter().enumerate() {
-        let sound = index == 1;
-        let url: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-        let reader: IMFSourceReader =
-            object(|out| unsafe { open(url.as_ptr(), ptr::null_mut(), out) })?;
+        let sound = motion || index == 1;
+        let (width, height) = match (motion, index) {
+            (false, _) => (128u64, 96u64),
+            (true, 0..4) => (1920, 1080),
+            (true, _) => (3840, 2160),
+        };
+        let reader = open_reader(&api, path)?;
         let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
         let audio = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
         unsafe {
@@ -19,7 +66,7 @@ pub(in crate::recording::mp4) fn controls(clips: &[PathBuf; 2]) -> Result<()> {
                 "Expected H.264"
             );
             ensure!(
-                native.GetUINT64(&MF_MT_FRAME_SIZE)? == (128u64 << 32 | 96),
+                native.GetUINT64(&MF_MT_FRAME_SIZE)? == (width << 32 | height),
                 "Unexpected dimensions"
             );
             ensure!(
@@ -48,12 +95,14 @@ pub(in crate::recording::mp4) fn controls(clips: &[PathBuf; 2]) -> Result<()> {
                 (pts - frame * SECOND / 30).abs() < SECOND / 500,
                 "Unexpected video timestamp"
             );
-            // Studio-range BT.709 luma is 60 for the red fixture and 31 for the blue one.
-            let expected = if frame < 15 { 60 } else { 31 };
-            ensure!(
-                i16::from(bytes[0]).abs_diff(expected) < 10,
-                "Wrong decoded frame color"
-            );
+            if !motion {
+                // Studio-range BT.709 luma is 60 for the red fixture and 31 for the blue one.
+                let expected = if frame < 15 { 60 } else { 31 };
+                ensure!(
+                    i16::from(bytes[0]).abs_diff(expected) < 10,
+                    "Wrong decoded frame color"
+                );
+            }
             frame += 1;
             Ok(())
         })?;

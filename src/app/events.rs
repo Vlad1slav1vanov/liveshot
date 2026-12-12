@@ -43,6 +43,24 @@ pub(super) enum Event {
 }
 
 impl ApplicationHandler<Event> for App {
+    #[cfg(windows)]
+    fn device_event(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        use winit::event::{DeviceEvent, ElementState};
+        if let DeviceEvent::Button {
+            state: ElementState::Pressed,
+            ..
+        } = event
+            && let super::recording::Recording::Active(run) = &self.active_recording
+        {
+            run.controls.button_pressed(self.tray.as_ref());
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.initialized {
             return;

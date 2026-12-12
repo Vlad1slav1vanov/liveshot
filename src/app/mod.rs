@@ -245,6 +245,8 @@ impl App {
             let can_bind = self.keys.is_some();
             #[cfg(target_os = "linux")]
             let can_bind = can_bind || self.portal.is_some();
+            #[cfg(any(windows, target_os = "macos"))]
+            ui.set_recording_cursor(self.active_recording.cursor());
             ui.present_settings(
                 &self.settings,
                 &path,

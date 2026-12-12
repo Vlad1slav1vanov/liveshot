@@ -61,11 +61,42 @@ impl Builder<'_> {
                 (
                     ProfileChange::Cursor,
                     "Записывать курсор",
-                    "Включать указатель мыши в GIF и видео",
+                    if b.view.recording_cursor.is_some() {
+                        "Изменение действует со следующей записи"
+                    } else {
+                        "Включать указатель мыши в GIF и видео"
+                    },
                     s.show_cursor,
+                ),
+                (
+                    ProfileChange::HighlightCursor,
+                    "Подсвечивать курсор",
+                    "Жёлтый круг вокруг указателя в записи",
+                    s.highlight_cursor,
+                ),
+                (
+                    ProfileChange::ShowClicks,
+                    "Показывать клики",
+                    "Затухающее кольцо в месте нажатия",
+                    s.show_clicks,
                 ),
             ] {
                 b.line();
+                if action == ProfileChange::HighlightCursor {
+                    let hint = match (b.view.recording_cursor, s.show_cursor) {
+                        (Some(true), _) => {
+                            Some("Эффекты действуют сразу и сохраняются для следующих записей")
+                        }
+                        (Some(false), _) | (None, false) => {
+                            Some("Эффекты приостановлены до записи с курсором")
+                        }
+                        (None, true) => None,
+                    };
+                    if let Some(hint) = hint {
+                        b.y += 10.;
+                        b.paragraph(hint, b.w, Ink::Muted);
+                    }
+                }
                 b.row(
                     title,
                     hint,

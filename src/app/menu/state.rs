@@ -4,6 +4,7 @@ use anyhow::Result;
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub(in crate::app) profile_error: String,
     previous: Option<Context>,
     labels: [Option<String>; SHORTCUT_COUNT],
     notice: String,
@@ -39,6 +40,11 @@ impl State {
         notice: &str,
         publish: impl FnOnce(&View) -> Result<()>,
     ) -> Result<()> {
+        let notice = if self.profile_error.is_empty() {
+            notice
+        } else {
+            self.profile_error.as_str()
+        };
         let changed_labels = self.labels.each_ref().map(Option::as_deref) != labels;
         let changed =
             self.previous.as_ref() != Some(&context) || self.notice != notice || changed_labels;

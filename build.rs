@@ -6,6 +6,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let files = [
             "src/recording/macos/capture.m",
+            "src/recording/effects/mouse.m",
             "src/recording/mp4/macos/writer.m",
             "src/controls/tray/observer.m",
             "src/controls/clipboard/pasteboard.m",
@@ -36,13 +37,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     prepare_toolbar_icons()?;
 
-    for file in [
-        "liveshot.rc",
-        "liveshot.ico",
-        "tray-light.ico",
-        "tray-dark.ico",
-        "tray-recording.ico",
-    ] {
+    for file in ["liveshot.rc", "liveshot.ico", "tray-recording.ico"] {
         println!("cargo:rerun-if-changed=assets/icons/{file}");
     }
     embed_resource::compile_for_everything("assets/icons/liveshot.rc", embed_resource::NONE)

@@ -2,6 +2,113 @@ use super::*;
 use std::{fs, io};
 
 #[test]
+#[ignore = "measure synthetic 1080p and 4K clips in release mode"]
+fn measure_recording_effects() -> Result<()> {
+    for scene in crate::recording::paint::Scene::cases() {
+        let mut pixels = Vec::new();
+        let mut bytes = Vec::new();
+        let start = Instant::now();
+        let mut encoder = GifEncoder::new(&mut bytes, scene.width, scene.height)?;
+        for ms in (0..1000).step_by(100) {
+            let (at, sample) = scene.frame(ms, &mut pixels);
+            encoder.push_capture(&mut pixels, true, &sample, at, scene.first)?;
+        }
+        let duration = Duration::from_secs(1);
+        assert_eq!(encoder.finish(duration)?, duration);
+        scene.report("GIF", bytes.len() as u64, start.elapsed());
+
+        let mut decoded = gif::Decoder::new(bytes.as_slice())?;
+        for _ in 0..10 {
+            assert_eq!(decoded.read_next_frame()?.unwrap().delay, 10);
+        }
+        assert!(decoded.read_next_frame()?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn idle_capture_encodes_two_clicks_fade_and_switches_without_leaving_trails() {
+    use crate::recording::effects::Click;
+
+    let first = Instant::now();
+    let mut bytes = Vec::new();
+    let mut encoder = GifEncoder::new(&mut bytes, 601, 401).unwrap();
+    let clean = [0, 0, 0, 255].repeat(601 * 401);
+    let mut pixels = clean.clone();
+    // Only the first poll delivers pixels. The rest simulate a static desktop.
+    for ms in (0..2000).step_by(100) {
+        let at = first + Duration::from_millis(ms);
+        let mut sample = Sample {
+            scale: 1.0,
+            ..Default::default()
+        };
+        if (100..500).contains(&ms) {
+            for time in [20, 40] {
+                sample.clicks.push(Click {
+                    position: (200, 200),
+                    at: first + Duration::from_millis(time),
+                });
+            }
+        }
+        if (600..800).contains(&ms) || ms == 1900 {
+            sample.pointer = Some((600, 400));
+        }
+        if ms == 600 {
+            sample.clicks.push(Click {
+                position: (600, 400),
+                at,
+            });
+        }
+        encoder
+            .push_capture(&mut pixels, ms == 0, &sample, at, first)
+            .unwrap();
+    }
+    assert_eq!(
+        encoder.finish(Duration::from_secs(2)).unwrap(),
+        Duration::from_secs(2)
+    );
+
+    let mut canvas = clean.clone();
+    for _ in 0..2 {
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::RGBA);
+        let mut decoder = options.read_info(bytes.as_slice()).unwrap();
+        assert_eq!((decoder.width(), decoder.height()), (601, 401));
+        let mut cs = 0;
+        let mut times = Vec::new();
+        while let Some(frame) = decoder.read_next_frame().unwrap() {
+            for (dy, row) in frame
+                .buffer
+                .chunks_exact(usize::from(frame.width) * 4)
+                .enumerate()
+            {
+                let offset = ((usize::from(frame.top) + dy) * 601 + usize::from(frame.left)) * 4;
+                canvas[offset..offset + row.len()].copy_from_slice(row);
+            }
+            let red = |x: usize, y: usize| canvas[(y * 601 + x) * 4];
+            match cs {
+                0 | 50 | 80 => assert_eq!(canvas, clean),
+                10 => {
+                    assert!(red(211, 200) > 160 && red(217, 200) > 160);
+                    assert_eq!(red(214, 200), 0);
+                }
+                60 => assert!(red(592, 400) > 190),
+                70 | 190 => {
+                    assert!(red(600, 400) > 60);
+                    assert_eq!(red(592, 400), red(600, 400));
+                }
+                _ => {}
+            }
+            times.push(cs);
+            cs += frame.delay;
+        }
+        assert_eq!(times, [0, 10, 20, 30, 40, 50, 60, 70, 80, 190]);
+        assert_eq!(cs, 200);
+        assert_eq!(decoder.repeat(), Repeat::Infinite);
+    }
+}
+
+#[test]
 fn playback_preserves_movement_pause_missed_frame_and_stop_time() {
     const WIDTH: u32 = 4;
     const HEIGHT: u32 = 2;

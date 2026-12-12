@@ -18,7 +18,11 @@ use windows as platform;
 mod target;
 mod timeline;
 
-use super::{Format, Saved};
+use super::{
+    Format, Saved,
+    effects::{Effects, Sample},
+    paint::{Channels, Overlay},
+};
 use crate::{settings::AudioSources, storage};
 use anyhow::{Context, Result};
 use audio::{Mixer, SECOND};
@@ -44,6 +48,7 @@ impl std::error::Error for Cancelled {}
 pub(crate) struct Options {
     pub audio: AudioSources,
     pub show_cursor: bool,
+    pub effects: Effects,
     pub preview: bool,
 }
 
@@ -98,6 +103,48 @@ impl Pictures for platform::Source {
     }
 }
 
+/// Keep the picture for its whole presentation interval. Polling the next
+/// source image or receiving a menu command cannot change it retroactively.
+struct Pending {
+    frame: Frame,
+    overlay: Overlay,
+}
+
+impl Pending {
+    fn new(first: &mut Frame, sample: &Sample, at: Instant) -> Self {
+        let frame = Frame {
+            rect: first.rect,
+            size: first.size,
+            pixels: vec![0; first.pixels.len()],
+        };
+        let overlay = Overlay::new(
+            (frame.rect.width(), frame.rect.height()),
+            frame.size.width(),
+            Channels::Bgra,
+        );
+        let mut pending = Self { frame, overlay };
+        pending.prepare(Some(first), sample, at);
+        pending
+    }
+
+    fn prepare(&mut self, fresh: Option<&mut Frame>, sample: &Sample, at: Instant) {
+        let restored = fresh.is_none() && self.overlay.visible();
+        if let Some(next) = fresh {
+            std::mem::swap(&mut self.frame.pixels, &mut next.pixels);
+        } else if self.overlay.changes(sample) {
+            self.overlay.restore(&mut self.frame.pixels);
+        } else {
+            return;
+        }
+        self.overlay.draw(&mut self.frame.pixels, sample, at);
+        // The extra column and row must mirror the final composited edges,
+        // including the first clean frame after a click or a switch-off.
+        if restored || self.overlay.visible() {
+            self.frame.pad_edges();
+        }
+    }
+}
+
 fn encode(
     mut source: impl Pictures,
     options: Options,
@@ -113,14 +160,13 @@ fn encode(
     let deadline = Instant::now() + Duration::from_secs(8);
     let wall = wait_for_picture(stop, deadline, || source.poll(&mut mixer))?;
     let origin = platform::clock();
+    let mut pending = Pending::new(source.frame(), &options.effects.sample(wall), wall);
     started(wall);
-    let size = source.frame().size;
+    let size = pending.frame.size;
     let thumbnail = options
         .preview
-        .then(|| preview_frame(source.frame()))
+        .then(|| preview_frame(&pending.frame))
         .flatten();
-    let mut pending = vec![0; source.frame().pixels.len()];
-    std::mem::swap(&mut pending, &mut source.frame().pixels);
     let mut pts = 0;
     let mut index = 0;
     let mut interrupted = None;
@@ -143,18 +189,21 @@ fn encode(
             index * SECOND / 30
         }
         .max(pts + 1);
-        writer.video(&pending, pts, end - pts)?;
+        // Snapshot the incoming picture's effects before potential writer
+        // backpressure. A Stop closes the current interval without a new one.
+        let next_sample =
+            (stopped.is_none() && update.is_ok()).then(|| options.effects.sample(now));
+        writer.video(&pending.frame.pixels, pts, end - pts)?;
         pts = end;
-        match update {
-            Ok(true) => std::mem::swap(&mut pending, &mut source.frame().pixels),
-            Ok(false) => {}
-            Err(error) => {
+        match (update, next_sample) {
+            (Err(error), _) => {
                 interrupted = Some(format!("{error:#}"));
                 break end;
             }
-        }
-        if stopped.is_some() {
-            break end;
+            (Ok(fresh), Some(sample)) => {
+                pending.prepare(fresh.then(|| source.frame()), &sample, now);
+            }
+            (_, None) => break end,
         }
         if has_audio {
             // Endpoint packets arrive in batches after their presentation time.

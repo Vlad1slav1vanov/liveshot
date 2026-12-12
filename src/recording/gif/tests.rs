@@ -35,6 +35,7 @@ fn stop_during_start_publishes_one_single_frame_gif() {
             output,
             (1, 1),
             &commands,
+            &Effects::default(),
             |pixels| {
                 pixels.extend_from_slice(&[0, 0, 0, 255]);
                 frames += 1;
@@ -64,6 +65,7 @@ fn source_failure_during_recording_discards_the_incomplete_file() {
             output,
             (1, 1),
             &commands,
+            &Effects::default(),
             |pixels| {
                 anyhow::ensure!(std::mem::take(&mut first), "Исходный дисплей отключён");
                 pixels.extend_from_slice(&[0, 0, 0, 255]);
@@ -85,6 +87,7 @@ fn source_failure_during_recording_discards_the_incomplete_file() {
             output,
             (1, 1),
             &commands,
+            &Effects::default(),
             |pixels| {
                 pixels.extend_from_slice(&[0, 0, 0, 255]);
                 Ok(true)
@@ -116,6 +119,7 @@ fn stopping_before_first_live_frame_waits_through_empty_polls() {
         &mut bytes,
         (1, 1),
         &commands,
+        &Effects::default(),
         |pixels| {
             assert!(!started.get());
             polls += 1;
@@ -150,6 +154,7 @@ fn empty_polls_extend_the_previous_frame_and_keep_a_change_just_before_stop() {
         &mut bytes,
         (1, 1),
         &commands,
+        &Effects::default(),
         |pixels| {
             let Some(first) = started.get() else {
                 pixels.extend_from_slice(&[255, 0, 0, 255]);
@@ -192,6 +197,7 @@ fn a_stop_before_a_racing_failed_sample_keeps_the_previous_frame() {
         &mut bytes,
         (1, 1),
         &commands,
+        &Effects::default(),
         |pixels| {
             if std::mem::take(&mut first) {
                 pixels.extend_from_slice(&[0, 0, 0, 255]);

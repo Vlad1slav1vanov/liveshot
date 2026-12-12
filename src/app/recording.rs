@@ -26,6 +26,52 @@ pub(super) enum Recording {
 }
 
 impl Recording {
+    pub(super) fn cursor(&self) -> Option<bool> {
+        match self {
+            Self::Idle => None,
+            Self::Active(run) => Some(run.controls.cursor),
+        }
+    }
+
+    pub(super) fn clicks_unavailable(&self) -> bool {
+        matches!(self, Self::Active(run) if run.controls.unavailable)
+    }
+
+    pub(super) fn retry_clicks(&mut self) {
+        if let Self::Active(run) = self
+            && run.clock.stage == Stage::Capturing
+            && run.controls.unavailable
+        {
+            run.controls.connect(Instant::now());
+        }
+    }
+
+    pub(super) fn save_preference(
+        &mut self,
+        profile: &mut crate::settings::Settings,
+        path: &std::path::Path,
+        change: crate::settings::ProfileChange,
+    ) -> Result<()> {
+        use crate::settings::ProfileChange;
+        let effect = matches!(
+            change,
+            ProfileChange::HighlightCursor | ProfileChange::ShowClicks
+        );
+        if effect && let Self::Active(run) = self {
+            anyhow::ensure!(
+                run.clock.stage == Stage::Capturing,
+                "Дождитесь начала или завершения записи"
+            );
+        }
+        // The atomic write is the commit point for both native menus and the
+        // settings window. A failed write must never reach the worker.
+        profile.update(path, |next| change.apply(next))?;
+        if effect && let Self::Active(run) = self {
+            run.controls.update(profile, Instant::now());
+        }
+        Ok(())
+    }
+
     pub(super) fn preparing(&self) -> bool {
         matches!(self, Self::Active(run) if run.restore_on_error())
     }
@@ -104,6 +150,7 @@ impl App {
         }
 
         self.notice.clear();
+        self.menu_state.profile_error.clear();
         if let Some(ui) = &self.ui {
             #[cfg(target_os = "macos")]
             {

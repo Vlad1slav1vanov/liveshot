@@ -1,6 +1,105 @@
 use super::*;
 
 #[test]
+fn selected_mode_keeps_its_fill_while_the_neighbour_has_focus() {
+    let mut editor = sample_editor(1120, 700);
+    editor.set_mode(CaptureMode::Gif);
+    let mut canvas = Pixmap::new(1120, 700).unwrap();
+    let mut fonts = Fonts::default();
+    let mut controls = Interaction::default();
+    controls.keyboard_focus(Some(Action::Edit(EditAction::Mode(CaptureMode::Video))));
+    for selected in [false, true] {
+        if selected {
+            editor.press(Point::new(100., 70.), 6.);
+            editor.release(Point::new(780., 410.));
+        }
+        let mut preview = Preview::default();
+        preview
+            .render_with_controls(
+                &mut canvas,
+                &mut fonts,
+                &editor,
+                &mut Vec::new(),
+                FrameOptions {
+                    notice: "",
+                    scale: 1.,
+                    controls: &mut controls,
+                    pointer: None,
+                    now: Instant::now(),
+                },
+            )
+            .unwrap();
+        let mode = |m| {
+            preview
+                .buttons()
+                .find(|b| b.target.action == Action::Edit(EditAction::Mode(m)))
+                .unwrap()
+        };
+        let gif = mode(CaptureMode::Gif);
+        let video = mode(CaptureMode::Video);
+        assert!(gif.selected && !gif.visual.focused);
+        assert!(video.visual.focused && !video.selected);
+        let pixel =
+            |r: Rect, offset: u32| canvas.pixel(center(r).x as u32, r.bottom() as u32 - offset);
+        let active = gif.target.bounds;
+        let focused = video.target.bounds;
+        assert_ne!(pixel(active, 7), pixel(focused, 7));
+        assert_eq!(pixel(active, 3), pixel(active, 7));
+        assert_ne!(pixel(focused, 2), pixel(focused, 7));
+        assert_ne!(pixel(focused, 2), pixel(active, 7));
+        for b in preview
+            .buttons()
+            .filter(|b| b.target.group == Some(Group::Modes))
+        {
+            assert!(fonts.heading_layout(b.label, 14.).width() <= b.target.bounds.width());
+        }
+    }
+}
+
+#[test]
+fn audio_uses_distinct_icons_without_a_stripe_in_both_layouts() {
+    use crate::model::{AudioInput, Command};
+    let mut fonts = Fonts::default();
+    for (w, h) in [(640, 360), (1120, 700)] {
+        let mut editor = sample_editor(w, h);
+        editor.set_mode(CaptureMode::Video);
+        editor.press(Point::new(100., 70.), 6.);
+        editor.release(Point::new(500., 200.));
+        let mut canvas = Pixmap::new(w, h).unwrap();
+        let mut preview = Preview::default();
+        for input in [AudioInput::Microphone, AudioInput::System] {
+            let mut off = None;
+            for enabled in [false, true] {
+                editor.audio.microphone = enabled;
+                editor.audio.system = enabled;
+                preview
+                    .render(&mut canvas, &mut fonts, &editor, "", 1.)
+                    .unwrap();
+                let (button, icon) = preview
+                    .buttons()
+                    .zip(preview.icons.images())
+                    .find(|(b, _)| b.target.action == Action::Command(Command::ToggleAudio(input)))
+                    .unwrap();
+                assert_eq!(button.selected, enabled);
+                assert_eq!(button.label.is_empty(), w == 640);
+                let r = button.target.bounds;
+                let x = center(r).x as u32;
+                let bottom = r.bottom() as u32;
+                let fill = canvas.pixel(x, bottom - 5);
+                assert_eq!(canvas.pixel(x, bottom - 3), fill);
+                let image = icon.unwrap();
+                if let Some((ref old_icon, old_fill)) = off {
+                    assert_ne!(image.data(), old_icon);
+                    assert_ne!(fill, old_fill);
+                } else {
+                    off = Some((image.data().to_vec(), fill));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn gif_actions_follow_the_selection_and_avoid_handles_and_dimensions() {
     let panel_for = |x, y, right, bottom| {
         let mut editor = sample_editor(1120, 700);
@@ -229,14 +328,14 @@ fn video_start_error_notice_leaves_audio_retry_and_cancel_reachable() {
 
 #[test]
 fn recording_actions_show_the_registered_stop_key_and_keep_the_same_selection() {
-    let mut editor = sample_editor(1120, 680);
+    let mut editor = sample_editor(1120, 720);
     editor.press(Point::new(124., 80.), 6.);
     editor.release(Point::new(870., 520.));
     editor.apply(EditAction::Tool(Tool::Arrow));
     editor.press(Point::new(300., 330.), 6.);
     editor.release(Point::new(485., 207.));
     let mut fonts = Fonts::default();
-    let mut canvas = Pixmap::new(1120, 680).unwrap();
+    let mut canvas = Pixmap::new(1120, 720).unwrap();
     let mut preview = Preview {
         stop_keys: [Some("F7".into()), Some("F8".into())],
         ..Default::default()
@@ -344,13 +443,13 @@ fn direct_and_local_entries_reuse_the_same_controls_and_hide_annotations_in_reco
         editor.apply(EditAction::Mode(mode));
         compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
         assert_eq!(canvas.pixel(300, 235), editor.frame.pixels.pixel(300, 235));
-        assert_eq!(
-            preview.layout.as_ref().unwrap().toolbar.hint,
-            Some("Запишется живой экран без разметки")
-        );
+        assert!(preview.layout.as_ref().unwrap().toolbar.hint.is_none());
         editor.apply(EditAction::Mode(CaptureMode::Snapshot));
         compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
         assert_eq!(canvas.pixel(300, 235), annotated);
+        editor.apply(EditAction::Undo);
+        compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
+        assert_eq!(canvas.pixel(300, 235), editor.frame.pixels.pixel(300, 235));
     }
 }
 
@@ -378,7 +477,7 @@ fn short_gif_menu_and_tall_video_menu_open_above_the_same_row() {
 }
 
 #[test]
-fn replacing_menus_and_warning_repaints_the_same_pixels_as_a_fresh_frame() {
+fn replacing_menus_repaints_the_same_pixels_as_a_fresh_frame() {
     let mut editor = sample_editor(1280, 800);
     editor.press(Point::new(210., 320.), 6.);
     editor.release(Point::new(850., 720.));

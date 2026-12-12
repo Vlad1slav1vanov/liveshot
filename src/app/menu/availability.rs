@@ -45,6 +45,11 @@ impl Availability {
                 free || self.safe_settings && recording.is_some_and(|s| s.stage == Stage::Capturing)
             }
             ToggleAudio(_) => self.busy != Occupied::Binding,
+            ToggleHighlight | ToggleClicks => {
+                self.busy != Occupied::Binding
+                    && recording.is_none_or(|s| s.stage == Stage::Capturing)
+            }
+            RetryClicks => recording.is_some_and(|s| s.stage == Stage::Capturing),
             StopGif | StopVideo | Gif | Video => match recording {
                 Some(s) => {
                     !matches!(s.stage, Stage::Finishing { .. })

@@ -59,7 +59,6 @@ pub(super) struct Toolbar {
     // Drawing tools and the main row (mode selector or standalone actions).
     pub panels: [Option<Rect>; 2],
     pub menu: Option<Rect>,
-    pub warning: Option<Rect>,
     pub slots: [Option<Button>; BUTTON_COUNT],
     pub popup: Option<Rect>,
     pub hint: Option<&'static str>,
@@ -122,9 +121,9 @@ impl Toolbar {
         }
     }
 
-    pub(super) fn surfaces(&self) -> [Option<Rect>; 5] {
+    pub(super) fn surfaces(&self) -> [Option<Rect>; 4] {
         let [tools, row] = self.panels;
-        [tools, row, self.menu, self.warning, self.popup]
+        [tools, row, self.menu, self.popup]
     }
 
     pub(super) fn buttons(&self) -> impl Iterator<Item = &Button> {

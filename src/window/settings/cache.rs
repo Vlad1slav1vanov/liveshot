@@ -19,6 +19,8 @@ pub(super) struct Cache {
     path_copied: bool,
     #[cfg(any(windows, target_os = "macos"))]
     login: LoginState,
+    #[cfg(any(windows, target_os = "macos"))]
+    recording_cursor: Option<bool>,
     error: Option<(Action, String)>,
     profile: Settings,
     path: String,
@@ -37,7 +39,10 @@ impl Cache {
         metrics: Metrics,
     ) -> bool {
         #[cfg(any(windows, target_os = "macos"))]
-        if self.path_copied != view.path_copied || self.login != view.login {
+        if self.path_copied != view.path_copied
+            || self.login != view.login
+            || self.recording_cursor != view.recording_cursor
+        {
             return false;
         }
         self.metrics == metrics
@@ -72,6 +77,8 @@ impl Cache {
             path_copied: view.path_copied,
             #[cfg(any(windows, target_os = "macos"))]
             login: view.login.clone(),
+            #[cfg(any(windows, target_os = "macos"))]
+            recording_cursor: view.recording_cursor,
             error: view.error.clone(),
             profile: data.profile.clone(),
             path: data.path.to_owned(),

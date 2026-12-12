@@ -1,5 +1,5 @@
 use super::{Request, TrayEvent, View};
-use crate::{graphics::icons::png_rgba, model::Command};
+use crate::{graphics::icons, model::Command};
 use anyhow::{Context, Result};
 use std::{
     cell::{Cell, RefCell},
@@ -53,26 +53,15 @@ pub fn tray(emit: impl Fn(TrayEvent) + Send + Sync + 'static) -> Result<TrayIcon
             }));
         }
     })));
-    let (rgba, w, h) = png_rgba(include_bytes!("../../../assets/icons/tray-light.png"))?;
-    let idle_icon = Icon::from_rgba(rgba, w, h)?;
-    let recording_icon = {
-        let mut rgba = vec![0; (w * h * 4) as usize];
-        let r = w.min(h) as f32 * 0.34;
-        for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let x = (i as u32 % w) as f32 + 0.5 - w as f32 / 2.;
-            let y = (i as u32 / w) as f32 + 0.5 - h as f32 / 2.;
-            pixel.copy_from_slice(&[
-                232,
-                55,
-                61,
-                ((r + 0.5 - x.hypot(y)).clamp(0., 1.) * 255.) as u8,
-            ]);
-        }
-        Icon::from_rgba(rgba, w, h)?
+    let load_icon = |png| -> Result<Icon> {
+        let (rgba, width, height) = icons::png_rgba(png)?;
+        Ok(Icon::from_rgba_with_scale(rgba, width, height, 2.)?)
     };
+    let idle_icon = load_icon(icons::TRAY)?;
+    let recording_icon = load_icon(icons::TRAY_RECORDING)?;
     let icon = TrayIconBuilder::new()
         .with_tooltip("Liveshot")
-        .with_icon_templated(idle_icon.clone())
+        .with_icon(idle_icon.clone())
         .build()
         .context("Не удалось создать меню Liveshot")?;
     Ok(TrayIcon {
@@ -146,11 +135,12 @@ impl TrayIcon {
             "Liveshot"
         }))?;
         if self.recording.get() != state.recording {
-            if state.recording {
-                self.icon.set_icon(Some(self.recording_icon.clone()))?;
+            let icon = if state.recording {
+                &self.recording_icon
             } else {
-                self.icon.set_icon_templated(Some(self.idle_icon.clone()))?;
-            }
+                &self.idle_icon
+            };
+            self.icon.set_icon(Some(icon.clone()))?;
             self.recording.set(state.recording);
         }
         Ok(())

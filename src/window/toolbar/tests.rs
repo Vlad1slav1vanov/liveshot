@@ -89,7 +89,7 @@ fn move_icon_reuses_the_mask_at_each_display_scale() {
 
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
-fn mode_targets_stay_fixed_when_actions_or_annotation_warning_change() {
+fn mode_targets_stay_fixed_with_and_without_annotations() {
     use crate::{capture::Capture, model::Point, window::controls::hit};
     use CaptureMode::{Gif, Snapshot, Video};
 
@@ -102,6 +102,7 @@ fn mode_targets_stay_fixed_when_actions_or_annotation_warning_change() {
         editor.press(Point::new(400., 100.), 6.);
         editor.release(Point::new(1000., 500.));
         let mut initial = None;
+        let mut recording_targets = [None, None];
         for annotated in [false, true] {
             if annotated {
                 editor.apply(EditAction::Tool(Tool::Arrow));
@@ -136,7 +137,14 @@ fn mode_targets_stay_fixed_when_actions_or_annotation_warning_change() {
                     let p = Point::new(r.left() + r.width() / 2., r.top() + r.height() / 2.);
                     assert_eq!(hit(&targets, p), Some(button.action));
                 }
-                assert_eq!(bar.warning.is_some(), annotated && mode != Snapshot);
+                assert!(bar.hint.is_none());
+                if mode != Snapshot {
+                    let baseline = &mut recording_targets[usize::from(mode == Video)];
+                    assert_eq!(&targets, baseline.get_or_insert_with(|| targets.clone()));
+                    let below_menu =
+                        Point::new(menu.left() + menu.width() / 2., menu.bottom() + 20. * scale);
+                    assert_eq!(hit(&targets, below_menu), None);
+                }
                 match mode {
                     Snapshot => assert_eq!(menu.left(), row.left()),
                     Gif => {

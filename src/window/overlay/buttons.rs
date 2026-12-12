@@ -50,11 +50,16 @@ pub(super) fn center_text(
     text: &str,
     size: f32,
     color: [u8; 3],
+    semibold: bool,
 ) {
     if !text.is_empty()
         && let Some(clip) = patch.local_bounds(Some(r))
     {
-        let layout = fonts.line_layout(text, size);
+        let layout = if semibold {
+            fonts.heading_layout(text, size)
+        } else {
+            fonts.line_layout(text, size)
+        };
         let width = layout.caret_x(text.len());
         let x = (r.left() + (r.width() - width) * 0.5).round() - patch.bounds.left() as f32;
         let y = (r.top() + (r.height() - 1.25 * size) * 0.5).round() - patch.bounds.top() as f32;
@@ -108,7 +113,7 @@ pub(super) fn paint_toolbar_button(
         });
         patch.rounded_rect(bounds, 6. * scale, rgb(color));
     }
-    if button.selected && button.target.group != Some(Group::Tools) {
+    if button.selected && matches!(button.target.action, Action::Edit(EditAction::SetWidth(_))) {
         let stripe = Rect::from_xywh(
             bounds.left() + 10. * scale,
             bounds.bottom() - 4. * scale,
@@ -222,7 +227,15 @@ pub(super) fn paint_toolbar_button(
         }
     }
     if let Some(r) = label_bounds {
-        center_text(patch, fonts, r, button.label, 14. * scale, foreground);
+        center_text(
+            patch,
+            fonts,
+            r,
+            button.label,
+            14. * scale,
+            foreground,
+            button.selected && button.target.group == Some(Group::Modes),
+        );
     }
     if visual.focused
         && let Some(r) = bounds.inset(1. * scale, 1. * scale)

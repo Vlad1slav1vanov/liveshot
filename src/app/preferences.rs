@@ -1,6 +1,6 @@
 use super::App;
 #[cfg(any(windows, target_os = "macos"))]
-use crate::{model::AudioInput, platform::startup, settings::ProfileChange};
+use crate::{platform::startup, settings::ProfileChange};
 use crate::{
     settings::Settings,
     window::{Action, SettingsPage, WindowUi, settings::SettingAction as Set},
@@ -89,6 +89,17 @@ impl App {
             }
             #[cfg(any(windows, target_os = "macos"))]
             Set::ManageLogin => startup::open_login_settings(),
+            #[cfg(any(windows, target_os = "macos"))]
+            Set::Profile(change) => {
+                let result =
+                    self.active_recording
+                        .save_preference(&mut self.settings, &self.config, change);
+                if result.is_ok() {
+                    self.menu_state.profile_error.clear();
+                }
+                result
+            }
+            #[cfg(target_os = "linux")]
             Set::Profile(change) => self
                 .settings
                 .update(&self.config, |profile| change.apply(profile)),
@@ -97,19 +108,24 @@ impl App {
     }
 
     #[cfg(any(windows, target_os = "macos"))]
-    pub(super) fn toggle_audio(
+    pub(super) fn toggle_recording_preference(
         &mut self,
         el: &winit::event_loop::ActiveEventLoop,
-        input: AudioInput,
+        change: ProfileChange,
+        from_menu: bool,
     ) {
-        let result = self
-            .settings
-            .update(&self.config, |s| ProfileChange::Audio(input).apply(s));
+        let result =
+            self.active_recording
+                .save_preference(&mut self.settings, &self.config, change);
         match result {
+            Err(error) if from_menu => {
+                self.menu_state.profile_error = format!("{error:#}");
+            }
             Err(error) if self.active_recording.is_idle() => self.notice(el, format!("{error:#}")),
             // Opening the settings window here could put it into the file.
             Err(error) => self.notice = format!("{error:#}"),
             Ok(()) => {
+                self.menu_state.profile_error.clear();
                 self.notice.clear();
                 self.redraw();
             }

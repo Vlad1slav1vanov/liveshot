@@ -40,6 +40,11 @@ fn countdown<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
 fn enabled<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or(true))
 }
+fn disabled<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_bool()
+        .unwrap_or(false))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -57,6 +62,10 @@ pub struct Settings {
     pub countdown: u8,
     #[serde(deserialize_with = "enabled")]
     pub show_cursor: bool,
+    #[serde(deserialize_with = "disabled")]
+    pub highlight_cursor: bool,
+    #[serde(deserialize_with = "disabled")]
+    pub show_clicks: bool,
     #[serde(deserialize_with = "enabled")]
     pub show_timer: bool,
     #[serde(deserialize_with = "enabled")]
@@ -117,6 +126,8 @@ impl Default for Settings {
             notifications: true,
             countdown: 0,
             show_cursor: true,
+            highlight_cursor: false,
+            show_clicks: false,
             show_timer: true,
             show_border: true,
             area: format!("{modifier}+KeyA"),

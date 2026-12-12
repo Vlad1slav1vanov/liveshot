@@ -275,3 +275,97 @@ fn rejected_display_check_preserves_original_selection_and_annotated_pixels() {
         assert_eq!(editor.export(&mut fonts).unwrap(), marked);
     }
 }
+
+#[test]
+fn effect_commit_is_shared_with_the_worker_only_on_success_and_during_capture() {
+    use crate::settings::ProfileChange::{Cursor, HighlightCursor, ShowClicks};
+    for format in [Format::Gif, Format::Mp4] {
+        for cursor in [false, true] {
+            let mut profile = Settings {
+                show_cursor: cursor,
+                ..Default::default()
+            };
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("settings.json");
+            let mut run = pending(format, &profile, Instant::now());
+            let (send, receive) = mpsc::channel();
+            run.launch(|id, _, options| {
+                Worker::spawn(
+                    id,
+                    move |stop| {
+                        // Both the click state and the stop channel belong to this session.
+                        send.send(options.effects)?;
+                        stop.recv()?;
+                        assert!(stop.recv().is_err());
+                        anyhow::bail!("stopped")
+                    },
+                    |_, _| {},
+                )
+            })
+            .unwrap();
+            let worker = receive.recv().unwrap();
+            let mut active = Recording::Active(Box::new(run));
+            assert!(
+                active
+                    .save_preference(&mut profile, &path, HighlightCursor)
+                    .is_err()
+            );
+            assert!(!path.exists());
+            let Recording::Active(run) = &mut active else {
+                unreachable!()
+            };
+            assert!(run.accept(SessionId { number: 21, format }, Instant::now()));
+            active.save_preference(&mut profile, &path, Cursor).unwrap();
+            assert_eq!(active.cursor(), Some(cursor));
+            active
+                .save_preference(&mut profile, &path, HighlightCursor)
+                .unwrap();
+            assert_eq!(worker.enabled(), (cursor, false));
+            assert!(
+                active
+                    .save_preference(&mut profile, tmp.path(), HighlightCursor)
+                    .is_err()
+            );
+            assert!(profile.highlight_cursor && Settings::load(&path).unwrap().highlight_cursor);
+            assert_eq!(worker.enabled(), (cursor, false));
+            if !cursor {
+                active
+                    .save_preference(&mut profile, &path, ShowClicks)
+                    .unwrap();
+                assert!(Settings::load(&path).unwrap().show_clicks);
+                assert_eq!(worker.enabled(), (false, false));
+            }
+            let Recording::Active(run) = &mut active else {
+                unreachable!()
+            };
+            run.stop(false);
+            run.stop(false);
+            assert!(
+                active
+                    .save_preference(&mut profile, &path, HighlightCursor)
+                    .is_err()
+            );
+            assert_eq!(worker.enabled(), (false, false));
+            assert!(!active.finish());
+            assert!(Settings::load(&path).unwrap().highlight_cursor);
+        }
+    }
+}
+
+#[test]
+fn worker_failure_releases_effect_state_without_a_stop_request() {
+    for format in [Format::Gif, Format::Mp4] {
+        let profile = Settings {
+            highlight_cursor: true,
+            ..Default::default()
+        };
+        let mut run = pending(format, &profile, Instant::now());
+        let effects = run.controls.effects.clone();
+        run.launch(|id, _, _| Worker::spawn(id, |_| anyhow::bail!("lost display"), |_, _| {}))
+            .unwrap();
+        assert!(run.accept(SessionId { number: 21, format }, Instant::now()));
+        assert_eq!(effects.enabled(), (true, false));
+        assert!(!Recording::Active(Box::new(run)).finish());
+        assert_eq!(effects.enabled(), (false, false));
+    }
+}

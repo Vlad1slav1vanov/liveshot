@@ -309,7 +309,7 @@ fn selection_tint_matches_tiny_skia_source_over() {
 
 #[test]
 fn theme_switch_repaints_visible_controls_and_keeps_source_pixels() {
-    let mut editor = sample_editor(1120, 680);
+    let mut editor = sample_editor(1120, 720);
     editor.press(Point::new(124., 80.), 6.);
     editor.release(Point::new(870., 520.));
     editor.apply(EditAction::Tool(Tool::Arrow));
@@ -317,7 +317,7 @@ fn theme_switch_repaints_visible_controls_and_keeps_source_pixels() {
     editor.release(Point::new(485., 207.));
     let mut fonts = Fonts::default();
     let original = editor.export(&mut fonts).unwrap();
-    let mut canvas = Pixmap::new(1120, 680).unwrap();
+    let mut canvas = Pixmap::new(1120, 720).unwrap();
     let mut preview = Preview::default();
     let mut state = Interaction::default();
     state.keyboard_focus(Some(Action::Edit(EditAction::Tool(Tool::Pen))));

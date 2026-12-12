@@ -1,11 +1,15 @@
 mod region;
 #[cfg(test)]
 mod tests;
+use crate::recording::{
+    effects::Sample,
+    paint::{Channels, Overlay},
+};
 use anyhow::{Context, Result, ensure};
 use gif::{Encoder, Frame, Repeat};
 use region::Region;
 use std::io::Write;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(super) struct GifEncoder<W: Write> {
     encoder: Encoder<W>,
@@ -17,6 +21,7 @@ pub(super) struct GifEncoder<W: Write> {
     pending_since_cs: u128,
     written: Duration,
     region: Option<Region>,
+    overlay: Overlay,
 }
 
 impl<W: Write> GifEncoder<W> {
@@ -43,7 +48,30 @@ impl<W: Write> GifEncoder<W> {
             pending_since_cs: 0,
             written: Duration::ZERO,
             region: None,
+            overlay: Overlay::new((width.into(), height.into()), width.into(), Channels::Rgba),
         })
+    }
+
+    pub(super) fn push_capture(
+        &mut self,
+        rgba: &mut Vec<u8>,
+        fresh: bool,
+        sample: &Sample,
+        at: Instant,
+        first: Instant,
+    ) -> Result<()> {
+        if !fresh {
+            if !self.overlay.changes(sample) {
+                return Ok(());
+            }
+            // The encoder owns the most recent full RGBA picture until the
+            // next change. Restore only its covered spans in a scratch buffer.
+            rgba.clone_from(&self.pending);
+            self.overlay.restore(rgba);
+        }
+        ensure!(rgba.len() == self.frame_bytes, "Неверный размер кадра GIF");
+        self.overlay.draw(rgba, sample, at);
+        self.push_frame(rgba, at.duration_since(first))
     }
 
     /// Keeps the latest changed frame and returns the previous buffer for reuse.

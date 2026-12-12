@@ -86,6 +86,8 @@ pub(super) struct SettingsView {
     path_copied: bool,
     #[cfg(any(windows, target_os = "macos"))]
     login: LoginState,
+    #[cfg(any(windows, target_os = "macos"))]
+    recording_cursor: Option<bool>,
     error: Option<(Action, String)>,
     stops: Vec<(Action, Rect)>,
     reveal: bool,
@@ -192,6 +194,11 @@ impl SettingsView {
 }
 
 impl WindowUi {
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn set_recording_cursor(&mut self, cursor: Option<bool>) {
+        self.settings_view.recording_cursor = cursor;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn present_settings(
         &mut self,

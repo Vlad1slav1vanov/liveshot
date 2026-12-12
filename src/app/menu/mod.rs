@@ -52,6 +52,13 @@ impl App {
             gate,
             automatic: self.settings.area_action != ShotAction::Edit,
             audio: self.settings.audio,
+            show_cursor: self
+                .active_recording
+                .cursor()
+                .unwrap_or(self.settings.show_cursor),
+            highlight_cursor: self.settings.highlight_cursor,
+            show_clicks: self.settings.show_clicks,
+            clicks_unavailable: self.active_recording.clicks_unavailable(),
             conflict: self.binding_errors.iter().any(Option::is_some),
         };
         let labels: [Option<&str>; SHORTCUT_COUNT] = std::array::from_fn(|i| {
@@ -73,13 +80,16 @@ impl App {
         self.sync_menu(el);
         if self.menu_state.accepts(request.revision, request.command) {
             self.dispatch(el, request.command, true, Some(request.display));
-            // AppKit optimistically checks a native menu item. Force the
-            // saved value back even when a profile write failed.
-            #[cfg(target_os = "macos")]
-            if matches!(request.command, Command::ToggleAudio(_)) {
-                self.menu_state.invalidate();
-                self.sync_menu(el);
-            }
+        }
+        // AppKit checks the native item before dispatch. Restore the saved
+        // value even when the revision was stale or writing the profile failed.
+        #[cfg(target_os = "macos")]
+        if matches!(
+            request.command,
+            Command::ToggleAudio(_) | Command::ToggleHighlight | Command::ToggleClicks
+        ) {
+            self.menu_state.invalidate();
+            self.sync_menu(el);
         }
     }
 }

@@ -9,7 +9,6 @@ const ROW_WIDTH: f32 = 328.;
 const ROW_HEIGHT: f32 = 52.;
 const PANEL_GAP: f32 = 6.;
 const VIDEO_HEIGHT: f32 = 92.;
-const WARNING_HEIGHT: f32 = 28.;
 
 fn compact_layout(window: Rect, scale: f32) -> bool {
     window.width() < 850. * scale || window.height() < 450. * scale
@@ -86,7 +85,6 @@ impl Toolbar {
             let width = (ROW_WIDTH * scale).round();
             let h = (VIDEO_HEIGHT * scale).round();
             let gap = (PANEL_GAP * scale).round();
-            // The warning can sit beside the stack if only the buttons fit below.
             let panels = column(width, row_height + gap + h)
                 .and_then(|(stack, above)| {
                     let top = if above {
@@ -111,9 +109,6 @@ impl Toolbar {
                 return toolbar;
             };
             toolbar.layout_modes(editor, &rows, row, slot);
-            if editor.mode != CaptureMode::Snapshot && editor.has_committed_marks() {
-                toolbar.layout_warning(window, obstacles);
-            }
             row
         };
         if editor.mode == CaptureMode::Snapshot {
@@ -181,36 +176,6 @@ impl Toolbar {
             self.add_centered_row(editor, rows.audio, menu, 4., height);
             self.add_centered_row(editor, rows.actions, menu, height + 8., height);
         }
-    }
-
-    fn layout_warning(&mut self, window: Rect, obstacles: &[Rect]) {
-        let (Some(row), Some(menu)) = (self.panels[1], self.menu) else {
-            return;
-        };
-        let h = WARNING_HEIGHT * self.scale;
-        let gap = PANEL_GAP * self.scale;
-        let y = if menu.top() < row.top() {
-            menu.top() - h - gap
-        } else {
-            menu.bottom() + gap
-        };
-        let mut avoid = obstacles.to_vec();
-        avoid.extend([row, menu]);
-        self.warning = place(
-            window,
-            (row.width(), h),
-            &[
-                (row.left(), y),
-                (
-                    row.left() - gap - row.width(),
-                    row.top() + (row.height() - h) / 2.,
-                ),
-                (row.right() + gap, row.top() + (row.height() - h) / 2.),
-            ],
-            &avoid,
-            2. * self.scale,
-        );
-        self.hint = Some("Запишется живой экран без разметки");
     }
 
     fn layout_tools(

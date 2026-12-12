@@ -12,6 +12,7 @@ fn new_preferences_are_independent_and_applied_only_after_persistence() {
     assert_eq!(defaults.full_action, ShotAction::Save);
     assert_eq!(defaults.countdown, 0);
     assert_eq!(defaults.theme, Theme::System);
+    assert!(!defaults.highlight_cursor && !defaults.show_clicks);
     assert!(
         defaults.notifications
             && defaults.show_timer
@@ -27,6 +28,7 @@ fn new_preferences_are_independent_and_applied_only_after_persistence() {
         });
         std::fs::write(&file, old.to_string()).unwrap();
         let mut profile = Settings::load(&file).unwrap();
+        assert!(!profile.highlight_cursor && !profile.show_clicks);
         assert_eq!(profile.area, area);
         assert_eq!(
             profile.directory.as_deref(),
@@ -54,6 +56,67 @@ fn new_preferences_are_independent_and_applied_only_after_persistence() {
         );
         assert_eq!(profile.theme, Theme::Dark);
         assert_eq!(profile, Settings::load(&file).unwrap());
+    }
+}
+
+#[test]
+fn malformed_or_absent_effects_fall_back_independently() {
+    for (fields, expected) in [
+        (r#""highlight_cursor":true"#, (true, false)),
+        (r#""show_clicks":true"#, (false, true)),
+        (r#""highlight_cursor":true,"show_clicks":1"#, (true, false)),
+        (
+            r#""show_clicks":true,"highlight_cursor":"yes""#,
+            (false, true),
+        ),
+        (
+            r#""show_clicks":null,"highlight_cursor":[]"#,
+            (false, false),
+        ),
+    ] {
+        let json = format!(
+            r#"{{"area":"F8","directory":"Clips","show_cursor":false,"audio":{{"system":false,"microphone":true}},{fields}}}"#
+        );
+        let profile: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!((profile.highlight_cursor, profile.show_clicks), expected);
+        assert!(!profile.show_cursor && !profile.audio.system && profile.audio.microphone);
+        assert_eq!(profile.area, "F8");
+        assert_eq!(profile.directory.as_deref(), Some(Path::new("Clips")));
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn recording_effect_changes_are_independent_and_atomic() {
+    use ProfileChange::{HighlightCursor, ShowClicks};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let mut profile = Settings {
+        area: "F8".into(),
+        directory: Some(dir.path().into()),
+        show_cursor: false,
+        audio: AudioSources {
+            system: false,
+            microphone: true,
+        },
+        ..Default::default()
+    };
+    let mut expected = profile.clone();
+    for (change, effects) in [
+        (HighlightCursor, (true, false)),
+        (ShowClicks, (true, true)),
+        (HighlightCursor, (false, true)),
+        (ShowClicks, (false, false)),
+    ] {
+        profile.update(&file, |next| change.apply(next)).unwrap();
+        (expected.highlight_cursor, expected.show_clicks) = effects;
+        assert_eq!(Settings::load(&file).unwrap(), expected);
+        assert!(
+            profile
+                .update(dir.path(), |next| change.apply(next))
+                .is_err()
+        );
+        assert_eq!(profile, expected);
     }
 }
 

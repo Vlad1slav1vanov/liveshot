@@ -24,6 +24,10 @@ pub(crate) enum ProfileChange {
     Border,
     #[cfg(any(windows, target_os = "macos"))]
     Cursor,
+    #[cfg(any(windows, target_os = "macos"))]
+    HighlightCursor,
+    #[cfg(any(windows, target_os = "macos"))]
+    ShowClicks,
 }
 
 impl ProfileChange {
@@ -51,6 +55,10 @@ impl ProfileChange {
             Self::Border => profile.show_border = !profile.show_border,
             #[cfg(any(windows, target_os = "macos"))]
             Self::Cursor => profile.show_cursor = !profile.show_cursor,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::HighlightCursor => profile.highlight_cursor = !profile.highlight_cursor,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::ShowClicks => profile.show_clicks = !profile.show_clicks,
         }
     }
 }

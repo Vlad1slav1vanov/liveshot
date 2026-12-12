@@ -1,6 +1,10 @@
 use super::{Event, Hud, Placement};
 use crate::{
-    recording::{Clock, Format, SessionId, Stage, Status, Worker, gif, mp4},
+    recording::{
+        Clock, Format, SessionId, Stage, Status, Worker,
+        effects::{Controller, Effects},
+        gif, mp4,
+    },
     settings::{AudioSources, Settings},
 };
 use anyhow::{Context, Result, ensure};
@@ -26,6 +30,7 @@ impl Source {
 }
 
 pub(super) struct Options {
+    pub(super) effects: Effects,
     audio: AudioSources,
     directory: Option<PathBuf>,
     pub(super) show_cursor: bool,
@@ -43,13 +48,19 @@ impl Options {
                 };
                 let directory = Settings::destination(self.directory)?;
                 match source {
-                    Source::Gif(region) => {
-                        gif::save(region, self.show_cursor, &directory, &stop, started)
-                            .context("Не удалось записать GIF")
-                    }
+                    Source::Gif(region) => gif::save(
+                        region,
+                        self.show_cursor,
+                        self.effects,
+                        &directory,
+                        &stop,
+                        started,
+                    )
+                    .context("Не удалось записать GIF"),
                     Source::Video(target) => mp4::save(
                         target,
                         mp4::Options {
+                            effects: self.effects,
                             audio: self.audio,
                             show_cursor: self.show_cursor,
                             // Notifications may be enabled on another display
@@ -88,6 +99,7 @@ impl Job {
 }
 
 pub(in crate::app) struct Run {
+    pub(in crate::app) controls: Controller,
     id: SessionId,
     audio: Option<AudioSources>,
     job: Job,
@@ -105,13 +117,16 @@ impl Run {
         now: Instant,
     ) -> Self {
         let format = source.format();
+        let controls = Controller::new(settings, now);
         let options = Options {
+            effects: controls.effects.clone(),
             audio: settings.audio,
             show_cursor: settings.show_cursor,
             directory: settings.directory.clone(),
         };
         Self {
             id: SessionId { number, format },
+            controls,
             job: Job::Pending(source, options),
             audio: (format == Format::Mp4).then_some(settings.audio),
             clock: Clock::new(now, settings.countdown, settings.show_timer),
@@ -160,6 +175,7 @@ impl Run {
                 "Нет доступной панели для остановки записи. Выберите меньшую область."
             );
             let size = self.placement.size()?;
+            self.controls.prepare(self.placement.effect_area()?);
             self.launch(|id, mut source, options| {
                 if let Source::Video(target) = &mut source {
                     target.fix_display_size(size)?;
@@ -167,7 +183,10 @@ impl Run {
                 options.start(id, source, proxy)
             })?;
         }
-        Ok(next.into_iter().chain(panel_next).min())
+        let check = self
+            .controls
+            .check(now, || self.placement.verify(el).is_ok());
+        Ok(next.into_iter().chain(panel_next).chain(check).min())
     }
 
     pub(super) fn launch(
@@ -189,10 +208,11 @@ impl Run {
     }
 
     pub(super) fn stop(&mut self, quit: bool) {
-        if self.clock.stage.stop(quit)
-            && let Some(worker) = self.job.worker()
-        {
-            worker.stop();
+        if self.clock.stage.stop(quit) {
+            if let Some(worker) = self.job.worker() {
+                worker.stop();
+            }
+            self.controls.stop();
         }
     }
 
@@ -203,6 +223,9 @@ impl Run {
         if let Job::AwaitingFrame(worker) = std::mem::replace(&mut self.job, Job::StartupFailed) {
             self.job = Job::Started(worker);
             self.clock.first_frame(at);
+            if self.clock.stage == Stage::Capturing {
+                self.controls.connect(at);
+            }
             return true;
         }
         false
@@ -223,6 +246,7 @@ impl super::Recording {
         let Self::Active(mut run) = std::mem::take(self) else {
             return false;
         };
+        run.controls.stop();
         run.hud.hide();
         if let Job::AwaitingFrame(worker) | Job::Started(worker) = run.job {
             worker.join();

@@ -29,9 +29,19 @@ impl App {
             return;
         }
         #[cfg(any(windows, target_os = "macos"))]
-        if let Command::ToggleAudio(input) = cmd {
-            self.toggle_audio(el, input);
-            return;
+        {
+            use crate::settings::ProfileChange;
+            let change = match cmd {
+                Command::ToggleAudio(input) => Some(ProfileChange::Audio(input)),
+                Command::ToggleHighlight => Some(ProfileChange::HighlightCursor),
+                Command::ToggleClicks => Some(ProfileChange::ShowClicks),
+                Command::RetryClicks => return self.active_recording.retry_clicks(),
+                _ => None,
+            };
+            if let Some(change) = change {
+                self.toggle_recording_preference(el, change, from_menu);
+                return;
+            }
         }
         #[cfg(any(windows, target_os = "macos"))]
         if self.handle_recording_command(el, cmd, from_menu) {

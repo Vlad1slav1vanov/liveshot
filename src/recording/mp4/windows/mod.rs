@@ -19,7 +19,9 @@ use windows::Win32::{
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 pub(super) use writer::Writer;
 #[cfg(test)]
-pub(super) use writer::verify::controls as verify_controls;
+pub(super) use writer::verify::{
+    controls as verify_controls, effects as verify_effects, motion as verify_motion,
+};
 
 pub(super) struct Apartment;
 impl Apartment {
