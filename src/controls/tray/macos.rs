@@ -1,11 +1,5 @@
-use crate::{
-    app::{
-        Event,
-        menu::{Request, State},
-    },
-    icons::png_rgba,
-    model::Command,
-};
+use super::{Request, TrayEvent, View};
+use crate::{graphics::icons::png_rgba, model::Command};
 use anyhow::{Context, Result};
 use std::{
     cell::{Cell, RefCell},
@@ -15,7 +9,6 @@ use tray_icon::{
     Icon, TrayIconBuilder,
     menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
-use winit::event_loop::EventLoopProxy;
 
 unsafe extern "C" {
     fn ls_watch_record_menu(menu: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
@@ -42,7 +35,7 @@ pub struct TrayIcon {
     recording: Cell<bool>,
 }
 
-pub fn tray(proxy: EventLoopProxy<Event>) -> Result<TrayIcon> {
+pub fn tray(emit: impl Fn(TrayEvent) + Send + Sync + 'static) -> Result<TrayIcon> {
     let actions: Actions = Default::default();
     let mapping = actions.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
@@ -53,7 +46,7 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<TrayIcon> {
         });
         if let Some((_, command, revision)) = action {
             let display = Ok(unsafe { ls_record_menu_display() });
-            let _ = proxy.send_event(Event::MenuAction(Request {
+            emit(TrayEvent::Action(Request {
                 command,
                 revision,
                 display,
@@ -95,7 +88,7 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<TrayIcon> {
 }
 
 impl TrayIcon {
-    fn replace_menu(&self, state: &State) -> Result<()> {
+    fn replace_menu(&self, state: &View) -> Result<()> {
         let menu = Menu::new();
         let mut actions = vec![];
         let mut rows = vec![];
@@ -133,11 +126,9 @@ impl TrayIcon {
         Ok(())
     }
 
-    pub fn update(&self, state: &State) {
+    pub fn update(&self, state: &View) -> Result<()> {
         if self.revision.get() != state.revision {
-            if let Err(e) = self.replace_menu(state) {
-                eprintln!("Не удалось обновить меню. {e:#}");
-            }
+            self.replace_menu(state)?;
         } else {
             for (native, row) in self.rows.borrow().iter().zip(&state.rows) {
                 match native {
@@ -149,18 +140,20 @@ impl TrayIcon {
         }
         self.icon
             .set_title(state.active.then_some(state.title.as_str()));
-        let _ = self.icon.set_tooltip(Some(if state.active {
+        self.icon.set_tooltip(Some(if state.active {
             state.title.as_str()
         } else {
             "Liveshot"
-        }));
-        if self.recording.replace(state.recording) != state.recording {
+        }))?;
+        if self.recording.get() != state.recording {
             if state.recording {
-                let _ = self.icon.set_icon(Some(self.recording_icon.clone()));
+                self.icon.set_icon(Some(self.recording_icon.clone()))?;
             } else {
-                let _ = self.icon.set_icon_templated(Some(self.idle_icon.clone()));
+                self.icon.set_icon_templated(Some(self.idle_icon.clone()))?;
             }
+            self.recording.set(state.recording);
         }
+        Ok(())
     }
 }
 

@@ -1,7 +1,8 @@
 use super::{WindowUi, capture_attributes, surface::FrameUpdate};
 use crate::{
-    color_picker,
-    model::{Capture, Display, Point},
+    capture::picker as color_picker,
+    capture::{Capture, Display},
+    model::Point,
 };
 use anyhow::{Context, Result, ensure};
 use tiny_skia::{Color, IntRect, Paint, Pixmap, Rect, Transform};

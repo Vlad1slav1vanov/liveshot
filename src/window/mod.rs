@@ -1,10 +1,15 @@
 mod background;
 mod controls;
 mod damage;
+mod input;
 pub(crate) mod interaction_trace;
 mod overlay;
 #[cfg(windows)]
 pub(crate) mod picker;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod recording;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod result;
 pub(crate) mod settings;
 mod surface;
 mod toolbar;
@@ -15,19 +20,18 @@ pub(crate) use toolbar::tool_center;
 
 use crate::{
     editor::{EditAction, Editor, View},
-    fonts::Fonts,
+    graphics::fonts::Fonts,
     model::Point,
 };
 #[cfg(windows)]
 use anyhow::Context;
 use anyhow::Result;
-use controls::{Interaction, Target, hit, target_at};
+use controls::{Interaction, Target};
 pub(crate) use controls::{KeyOutcome, Press};
 pub(crate) use settings::SettingsPage;
 use softbuffer::Surface;
 use std::{rc::Rc, time::Instant};
-use tiny_skia::{Pixmap, Rect};
-use winit::keyboard::NamedKey;
+use tiny_skia::Pixmap;
 use winit::{
     dpi::LogicalSize,
     event_loop::ActiveEventLoop,
@@ -89,7 +93,7 @@ pub struct WindowUi {
 #[cfg(windows)]
 pub(crate) fn capture_attributes(
     attrs: winit::window::WindowAttributes,
-    frame: &crate::model::Capture,
+    frame: &crate::capture::Capture,
 ) -> Result<winit::window::WindowAttributes> {
     use winit::dpi::{PhysicalPosition, PhysicalSize};
     let (x, y) = match frame
@@ -97,11 +101,11 @@ pub(crate) fn capture_attributes(
         .as_ref()
         .context("Не удалось определить положение дисплея")?
     {
-        crate::model::Display::Windows(display) => {
+        crate::capture::Display::Windows(display) => {
             let (_, _, [x, y, _, _]) = display.identity();
             (x, y)
         }
-        crate::model::Display::Origin(x, y) => (*x, *y),
+        crate::capture::Display::Origin(x, y) => (*x, *y),
     };
 
     // Fullscreen placement can move the overlay to the primary display.
@@ -145,11 +149,11 @@ impl WindowUi {
                     let target = editor.frame.display.as_ref().and_then(|display| {
                         el.available_monitors().find(|monitor| match display {
                             #[cfg(target_os = "linux")]
-                            crate::model::Display::Origin(x, y) => {
+                            crate::capture::Display::Origin(x, y) => {
                                 monitor.position() == winit::dpi::PhysicalPosition::new(*x, *y)
                             }
                             #[cfg(target_os = "macos")]
-                            crate::model::Display::Mac(id) => {
+                            crate::capture::Display::Mac(id) => {
                                 use winit::platform::macos::MonitorHandleExtMacOS;
                                 monitor.native_id() == *id
                             }
@@ -183,7 +187,7 @@ impl WindowUi {
                 platform::windows::{IconExtWindows, WindowAttributesExtWindows},
                 window::Icon,
             };
-            let icon = Icon::from_resource(crate::icons::APP, None)?;
+            let icon = Icon::from_resource(crate::graphics::icons::APP, None)?;
             attrs = attrs
                 .with_window_icon(Some(icon.clone()))
                 .with_taskbar_icon(Some(icon));
@@ -191,11 +195,15 @@ impl WindowUi {
         #[cfg(target_os = "linux")]
         {
             use winit::platform::wayland::WindowAttributesExtWayland;
-            attrs =
-                WindowAttributesExtWayland::with_name(attrs, crate::portals::APP_ID, "liveshot");
+            attrs = WindowAttributesExtWayland::with_name(
+                attrs,
+                crate::platform::linux::portals::APP_ID,
+                "liveshot",
+            );
             if attrs.decorations {
-                let (rgba, width, height) =
-                    crate::icons::png_rgba(include_bytes!("../../assets/icons/liveshot.png"))?;
+                let (rgba, width, height) = crate::graphics::icons::png_rgba(include_bytes!(
+                    "../../assets/icons/liveshot.png"
+                ))?;
                 attrs = attrs
                     .with_window_icon(Some(winit::window::Icon::from_rgba(rgba, width, height)?));
             }
@@ -228,85 +236,6 @@ impl WindowUi {
     pub fn view(&self, editor: &Editor) -> View {
         let size = self.window.inner_size();
         View::fit(&editor.frame.pixels, size.width.max(1), size.height.max(1))
-    }
-
-    pub fn hit(&self, p: Point) -> Option<Action> {
-        hit(&self.hits, p)
-    }
-
-    pub(crate) fn move_pointer(&mut self, point: Point, editor: bool) -> bool {
-        if self.pointer == Some(point) {
-            return false;
-        }
-        self.pointer = Some(point);
-        self.interaction
-            .pointer_moved(target_at(&self.hits, point), Instant::now(), editor)
-    }
-
-    pub(crate) fn pointer_left(&mut self) {
-        self.pointer = None;
-        self.interaction.pointer_moved(None, Instant::now(), true);
-    }
-
-    pub(crate) fn canvas_active(&mut self, active: bool) {
-        self.interaction.canvas_active(active);
-        if active {
-            self.control_update_at = None;
-        }
-    }
-
-    pub(crate) fn pointer_press(&mut self) -> Press {
-        let target = self.pointer.and_then(|point| target_at(&self.hits, point));
-        self.interaction.pointer_moved(target, Instant::now(), true);
-        self.interaction.press(target)
-    }
-
-    pub(crate) fn pointer_release(&mut self) -> Option<Action> {
-        self.interaction
-            .release(self.pointer.and_then(|point| hit(&self.hits, point)))
-    }
-
-    pub(crate) fn cancel_press(&mut self) {
-        self.interaction.cancel_press();
-    }
-
-    pub(crate) fn editor_key(
-        &mut self,
-        key: NamedKey,
-        backwards: bool,
-        repeat: bool,
-    ) -> KeyOutcome {
-        controls::editor_key(&self.hits, &mut self.interaction, key, backwards, repeat)
-    }
-
-    pub(crate) fn hit_bounds(&self, action: Action) -> Option<Rect> {
-        self.hits
-            .iter()
-            .rev()
-            .find(|target| target.action == action)
-            .map(|target| target.bounds)
-    }
-
-    pub(crate) fn set_cursor(&mut self, cursor: CursorIcon) {
-        if self.cursor != Some(cursor) {
-            self.window.set_cursor(cursor);
-            self.cursor = Some(cursor);
-        }
-    }
-
-    pub(crate) fn set_pipette_cursor(&mut self, el: &ActiveEventLoop) {
-        if self.cursor.is_none() {
-            return;
-        }
-        if self.pipette.is_none() {
-            self.pipette = widgets::pipette().map(|image| el.create_custom_cursor(image));
-        }
-        if let Some(cursor) = &self.pipette {
-            self.window.set_cursor(cursor.clone());
-            self.cursor = None;
-        } else {
-            self.set_cursor(CursorIcon::Crosshair);
-        }
     }
 
     fn scale(&self) -> f32 {

@@ -98,7 +98,7 @@ impl App {
 
     pub(super) fn release_recording_preferences(&self) {
         if self.editor.is_none()
-            && !self.busy
+            && !self.busy()
             && let Some(ui) = &self.ui
         {
             ui.window.set_title("Liveshot · Настройки");
@@ -111,7 +111,7 @@ impl App {
 
     pub(super) fn check_preferences_position(&mut self) {
         if let Some(source) = self.active_recording.monitor_id()
-            && !self.busy
+            && !self.busy()
             && self.editor.is_none()
             && let Some(ui) = &self.ui
             && !inside(&ui.window, source)

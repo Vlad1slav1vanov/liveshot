@@ -5,24 +5,16 @@
 
 mod app;
 mod capture;
-#[cfg(any(windows, test))]
-mod color_picker;
 mod controls;
 mod editor;
-mod fonts;
-mod icons;
+mod graphics;
 mod instance;
 mod model;
-#[cfg(target_os = "linux")]
-mod portals;
+mod platform;
 #[cfg(any(windows, target_os = "macos", test))]
 mod recording;
-#[cfg(any(windows, target_os = "macos", test))]
-mod recording_stage;
 mod settings;
 mod storage;
-#[cfg(any(windows, target_os = "macos"))]
-mod video;
 mod window;
 
 use anyhow::{Result, bail};

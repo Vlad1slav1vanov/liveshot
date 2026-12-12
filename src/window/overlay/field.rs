@@ -1,7 +1,7 @@
 use super::Patch;
 use crate::{
     editor::LineEdit,
-    fonts::{Fonts, TextLayout},
+    graphics::fonts::{Fonts, TextLayout},
     model::Point,
 };
 use tiny_skia::{Color, IntRect, Rect};

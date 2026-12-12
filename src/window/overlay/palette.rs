@@ -1,7 +1,7 @@
 use super::{Field, Patch};
 use crate::{
     editor::{PALETTE, Palette, hue_rgb, shade_rgb},
-    fonts::Fonts,
+    graphics::fonts::Fonts,
     window::{Action, PaletteAction},
 };
 use tiny_skia::{Color, IntRect, Rect};

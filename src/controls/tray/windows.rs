@@ -1,12 +1,5 @@
-use crate::{
-    app::{
-        Event,
-        menu::{Request, State},
-    },
-    capture::RecordingDisplay,
-    icons,
-    model::Command,
-};
+use super::{Request, TrayEvent, View};
+use crate::{capture::RecordingDisplay, graphics::icons, model::Command};
 use anyhow::{Context, Result, ensure};
 use std::{
     cell::RefCell,
@@ -25,22 +18,21 @@ use windows_sys::{
     },
     w,
 };
-use winit::event_loop::EventLoopProxy;
 
 const CLICK: u32 = WM_APP + 1;
 pub struct TrayIcon {
     window: HWND,
-    state: RefCell<State>,
+    state: RefCell<View>,
     light_icon: HICON,
     dark_icon: HICON,
     recording_icon: HICON,
     taskbar_created: u32,
-    proxy: EventLoopProxy<Event>,
+    emit: Box<dyn Fn(TrayEvent)>,
 }
 
 // The subclass references the boxed state for the lifetime of the hidden HWND.
 // Both the callback and its removal run on the event-loop thread.
-pub fn tray(proxy: EventLoopProxy<Event>) -> Result<Box<TrayIcon>> {
+pub fn tray(emit: impl Fn(TrayEvent) + 'static) -> Result<Box<TrayIcon>> {
     unsafe {
         let window = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -65,7 +57,7 @@ pub fn tray(proxy: EventLoopProxy<Event>) -> Result<Box<TrayIcon>> {
             dark_icon: null_mut(),
             recording_icon: null_mut(),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
-            proxy,
+            emit: Box::new(emit),
         });
         tray.light_icon = load_icon(icons::TRAY_LIGHT)?;
         tray.dark_icon = load_icon(icons::TRAY_DARK)?;
@@ -123,11 +115,13 @@ impl TrayIcon {
         crate::controls::clipboard::copy_image(self.window, image)
     }
 
-    pub fn update(&self, state: &State) {
+    pub fn update(&self, state: &View) -> Result<()> {
         self.state.replace(state.clone());
-        unsafe {
-            Shell_NotifyIconW(NIM_MODIFY, &self.data());
-        }
+        ensure!(
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data()) } != 0,
+            "Не удалось обновить значок трея"
+        );
+        Ok(())
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
@@ -213,7 +207,7 @@ impl TrayIcon {
                 && row.enabled
                 && let Some(command) = row.action
             {
-                let _ = self.proxy.send_event(Event::MenuAction(Request {
+                (self.emit)(TrayEvent::Action(Request {
                     command,
                     revision: state.revision,
                     display,
@@ -233,7 +227,7 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     let tray = unsafe { &*(state as *const TrayIcon) };
     if msg == WM_DISPLAYCHANGE {
-        let _ = tray.proxy.send_event(Event::DisplaysChanged);
+        (tray.emit)(TrayEvent::DisplaysChanged);
     }
     if msg == CLICK {
         match lp as u32 {
@@ -245,7 +239,7 @@ unsafe extern "system" fn window_proc(
                 if active {
                     tray.show_menu()
                 } else {
-                    let _ = tray.proxy.send_event(Event::MenuAction(Request {
+                    (tray.emit)(TrayEvent::Action(Request {
                         command: Command::Area,
                         revision,
                         display: RecordingDisplay::at_cursor(),

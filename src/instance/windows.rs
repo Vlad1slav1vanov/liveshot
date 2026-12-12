@@ -1,4 +1,4 @@
-use crate::{app::Event, model::Command};
+use crate::model::Command;
 use anyhow::{Context, Result, bail};
 use std::{
     io,
@@ -18,7 +18,6 @@ use windows_sys::Win32::{
         WaitForMultipleObjects,
     },
 };
-use winit::event_loop::EventLoopProxy;
 
 const ACTIONS: [Command; 3] = [Command::Settings, Command::Area, Command::Full];
 
@@ -106,7 +105,7 @@ pub struct Instance {
 impl Instance {
     pub fn acquire(
         command: Command,
-        proxy: EventLoopProxy<Event>,
+        dispatch: impl Fn(Command) -> bool + Send + 'static,
         background: bool,
     ) -> Result<Option<Self>> {
         // Creating the first named event elects one owner atomically within the logon session.
@@ -149,7 +148,7 @@ impl Instance {
                     else {
                         break;
                     };
-                    if proxy.send_event(Event::Command(action)).is_err() {
+                    if !dispatch(action) {
                         break;
                     }
                 }

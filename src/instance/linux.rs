@@ -1,4 +1,4 @@
-use crate::{app::Event, model::Command};
+use crate::model::Command;
 use anyhow::{Context, Result, bail};
 use fs2::FileExt;
 use std::{
@@ -11,7 +11,6 @@ use std::{
     path::PathBuf,
     time::Duration,
 };
-use winit::event_loop::EventLoopProxy;
 
 pub struct Instance {
     socket: PathBuf,
@@ -27,7 +26,7 @@ impl Drop for Instance {
 impl Instance {
     pub fn acquire(
         command: Command,
-        proxy: EventLoopProxy<Event>,
+        dispatch: impl Fn(Command) -> bool + Send + 'static,
         _background: bool,
     ) -> Result<Option<Self>> {
         let base = dirs::runtime_dir()
@@ -88,7 +87,7 @@ impl Instance {
             while let Ok(n) = server.recv(&mut buf) {
                 if let Ok(arg) = std::str::from_utf8(&buf[..n])
                     && let Ok(cmd) = Command::parse(arg)
-                    && proxy.send_event(Event::Command(cmd)).is_err()
+                    && !dispatch(cmd)
                 {
                     break;
                 }

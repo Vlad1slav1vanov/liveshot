@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     editor::{Editor, View},
-    fonts::Fonts,
+    graphics::fonts::Fonts,
     model::Point,
 };
 

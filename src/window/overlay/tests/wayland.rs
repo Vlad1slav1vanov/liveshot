@@ -119,7 +119,11 @@ fn verify(ui: &mut WindowUi, editor: &mut Editor) -> Result<()> {
     let actual = Pixmap::load_png(path)?;
     let mut expected =
         Pixmap::new(actual.width(), actual.height()).context("Invalid output size")?;
-    Preview::default().render(
+    Preview {
+        light: !ui.theme.dark(ui.window.theme()),
+        ..Preview::default()
+    }
+    .render(
         &mut expected,
         &mut ui.fonts,
         editor,

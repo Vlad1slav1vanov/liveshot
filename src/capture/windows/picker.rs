@@ -1,5 +1,5 @@
 use super::{RecordingDisplay, ScreenDc, copy_rect};
-use crate::model::{Capture, Display};
+use crate::capture::{Capture, Display};
 use anyhow::{Context, Result, ensure};
 use std::{
     io,

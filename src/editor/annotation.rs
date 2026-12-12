@@ -1,4 +1,4 @@
-use crate::{fonts::Fonts, model::Point};
+use crate::{graphics::fonts::Fonts, model::Point};
 use tiny_skia::{Paint, PathBuilder, PixmapMut, Rect, Stroke, Transform};
 
 pub(crate) const PALETTE: [[u8; 3]; 6] = [
@@ -31,14 +31,47 @@ pub(super) enum Shape {
     Text(Point, String),
 }
 
-pub(super) struct Mark {
+#[derive(Clone, Copy)]
+pub(super) struct Extents {
+    min: Point,
+    max: Point,
+}
+
+impl Extents {
+    pub(super) fn new(p: Point) -> Self {
+        Self { min: p, max: p }
+    }
+
+    pub(super) fn include(&mut self, p: Point) {
+        self.min.x = self.min.x.min(p.x);
+        self.min.y = self.min.y.min(p.y);
+        self.max.x = self.max.x.max(p.x);
+        self.max.y = self.max.y.max(p.y);
+    }
+
+    pub(super) fn screen(self, xf: Transform, width: f32) -> Option<Rect> {
+        let margin = width * xf.sx / 2. + 2.;
+        Rect::from_ltrb(
+            self.min.x * xf.sx + xf.tx - margin,
+            self.min.y * xf.sy + xf.ty - margin,
+            self.max.x * xf.sx + xf.tx + margin,
+            self.max.y * xf.sy + xf.ty + margin,
+        )
+    }
+}
+
+pub(crate) struct Mark {
     pub(super) shape: Shape,
     pub(super) rgb: [u8; 3],
     pub(super) width: f32,
 }
 
 impl Mark {
-    pub(super) fn rendered_bounds(
+    pub(crate) fn is_caption(&self) -> bool {
+        matches!(self.shape, Shape::Text(..))
+    }
+
+    pub(crate) fn rendered_bounds(
         &self,
         xf: Transform,
         viewport: Rect,
@@ -47,57 +80,46 @@ impl Mark {
         if let Shape::Text(point, text) = &self.shape {
             let mut at = tiny_skia::Point::from_xy(point.x, point.y);
             xf.map_point(&mut at);
-            return fonts
-                .text_bounds(
-                    Point::new(at.x, at.y),
-                    text,
-                    (16. + self.width * 2.) * xf.sx,
-                )
-                .or_else(|| (!text.is_empty()).then_some(viewport));
+            return fonts.text_bounds(
+                Point::new(at.x, at.y),
+                text,
+                (16. + self.width * 2.) * xf.sx,
+            );
         }
         self.bounds(xf, viewport)
     }
 
     pub(super) fn bounds(&self, xf: Transform, viewport: Rect) -> Option<Rect> {
-        let (first, last) = match &self.shape {
-            Shape::Arrow(a, b) | Shape::Box(a, b) => (*a, *b),
-            Shape::Pen(points) => (*points.first()?, *points.last()?),
+        let bounds = match &self.shape {
+            Shape::Arrow(a, b) | Shape::Box(a, b) => {
+                let mut bounds = Extents::new(*a);
+                bounds.include(*b);
+                if matches!(self.shape, Shape::Arrow(..))
+                    && let Some(head) = arrow_head(*a, *b, self.width)
+                {
+                    for point in head {
+                        bounds.include(point);
+                    }
+                }
+                bounds
+            }
+            Shape::Pen(points) => {
+                let (&first, rest) = points.split_first()?;
+                let mut bounds = Extents::new(first);
+                if rest.is_empty() {
+                    bounds.include(Point::new(first.x + 0.01, first.y));
+                }
+                for &point in rest {
+                    bounds.include(point);
+                }
+                bounds
+            }
             Shape::Text(_, text) => return (!text.is_empty()).then_some(viewport),
         };
-        let mut left = first.x.min(last.x);
-        let mut right = first.x.max(last.x);
-        let mut top = first.y.min(last.y);
-        let mut bottom = first.y.max(last.y);
-        let mut include = |p: Point| {
-            left = left.min(p.x);
-            right = right.max(p.x);
-            top = top.min(p.y);
-            bottom = bottom.max(p.y);
-        };
-        match &self.shape {
-            Shape::Pen(points) => {
-                if points.len() == 1 {
-                    include(Point::new(first.x + 0.01, first.y));
-                } else {
-                    points.iter().copied().for_each(&mut include);
-                }
-            }
-            Shape::Arrow(a, b) => arrow_head(*a, *b, self.width)
-                .into_iter()
-                .flatten()
-                .for_each(&mut include),
-            _ => {}
-        }
-        let margin = self.width * xf.sx / 2. + 2.;
-        Rect::from_ltrb(
-            left * xf.sx + xf.tx - margin,
-            top * xf.sy + xf.ty - margin,
-            right * xf.sx + xf.tx + margin,
-            bottom * xf.sy + xf.ty + margin,
-        )
+        bounds.screen(xf, self.width)
     }
 
-    pub(super) fn draw(
+    pub(crate) fn draw(
         &self,
         canvas: &mut PixmapMut<'_>,
         fonts: &mut Fonts,

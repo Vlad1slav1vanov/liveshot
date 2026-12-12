@@ -1,10 +1,11 @@
 use super::App;
+#[cfg(any(windows, target_os = "macos"))]
+use crate::{model::AudioInput, platform::startup, settings::ProfileChange};
 use crate::{
     settings::Settings,
     window::{Action, SettingsPage, WindowUi, settings::SettingAction as Set},
 };
-use anyhow::{Context, Result, ensure};
-use std::path::Path;
+use anyhow::{Context, ensure};
 
 impl App {
     pub(super) fn prepare_preferences(&mut self, ui: &mut WindowUi) {
@@ -60,88 +61,58 @@ impl App {
     }
 
     pub(super) fn preference(&mut self, item: Set) {
-        match item {
+        let Some(ui) = &mut self.ui else { return };
+        let result = match item {
             Set::Manual(i) => return self.manual_binding(i),
             Set::Reset(i) => return self.reset_binding(i),
             Set::Cancel => return self.cancel_binding(),
-            _ => {}
-        }
-        let Some(ui) = &mut self.ui else { return };
-        let result = match item {
             Set::ScrollTrack => return ui.jump_to_pointer(),
             Set::Path => return ui.select_path(),
-            Set::Open => Settings::destination(self.settings.directory.clone())
-                .and_then(|path| open_folder(&path)),
+            Set::Open => Settings::destination(self.settings.directory.clone()).and_then(|path| {
+                ensure!(path.is_dir(), "Папка {} недоступна", path.display());
+                crate::platform::open(&path)
+            }),
             #[cfg(any(windows, target_os = "macos"))]
             Set::CopyPath => {
                 let Some(path) = self.settings.folder() else {
                     return;
                 };
                 let text = path.display().to_string();
-                #[cfg(windows)]
-                let result = crate::controls::clipboard::copy_text(&ui.window, &text);
-                #[cfg(target_os = "macos")]
-                let result = crate::instance::copy_path(&text);
-                result
+                crate::controls::clipboard::copy_text(&ui.window, &text)
+                    .inspect(|_| self.results.cancel_copy())
             }
             #[cfg(any(windows, target_os = "macos"))]
             Set::Login(enabled) => {
-                let result = crate::instance::set_login(enabled);
+                let result = startup::set_login(enabled);
                 ui.refresh_preferences();
                 result
             }
             #[cfg(any(windows, target_os = "macos"))]
-            Set::ManageLogin => crate::instance::open_login_settings(),
-            #[cfg(any(windows, target_os = "macos"))]
-            Set::Audio(input) => self.settings.toggle_audio(input, &self.config),
-            Set::Manual(_) | Set::Reset(_) | Set::Cancel => unreachable!(),
-            _ => self
+            Set::ManageLogin => startup::open_login_settings(),
+            Set::Profile(change) => self
                 .settings
-                .update(&self.config, |profile| item.apply(profile)),
+                .update(&self.config, |profile| change.apply(profile)),
         };
         ui.preference_result(Action::Setting(item), result);
     }
-}
 
-fn open_folder(path: &Path) -> Result<()> {
-    ensure!(path.is_dir(), "Папка {} недоступна", path.display());
-    #[cfg(windows)]
-    {
-        use windows::{
-            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-            core::{HSTRING, w},
-        };
-        let status = unsafe {
-            ShellExecuteW(
-                None,
-                w!("open"),
-                &HSTRING::from(path.as_os_str()),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            )
-        };
-        ensure!(
-            status.0 as usize > 32,
-            "Не удалось открыть папку {}",
-            path.display()
-        );
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(super) fn toggle_audio(
+        &mut self,
+        el: &winit::event_loop::ActiveEventLoop,
+        input: AudioInput,
+    ) {
+        let result = self
+            .settings
+            .update(&self.config, |s| ProfileChange::Audio(input).apply(s));
+        match result {
+            Err(error) if self.active_recording.is_idle() => self.notice(el, format!("{error:#}")),
+            // Opening the settings window here could put it into the file.
+            Err(error) => self.notice = format!("{error:#}"),
+            Ok(()) => {
+                self.notice.clear();
+                self.redraw();
+            }
+        }
     }
-    #[cfg(not(windows))]
-    {
-        let program = if cfg!(target_os = "macos") {
-            "/usr/bin/open"
-        } else {
-            "xdg-open"
-        };
-        let folder = path.canonicalize()?;
-        let mut child = std::process::Command::new(program)
-            .arg(folder)
-            .spawn()
-            .context("Не удалось открыть папку")?;
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-    }
-    Ok(())
 }

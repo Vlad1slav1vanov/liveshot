@@ -1,6 +1,15 @@
+use super::annotation::Extents;
 use crate::model::{Point, selection};
 use tiny_skia::IntRect;
-use winit::window::CursorIcon;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EditorCursor {
+    Crosshair,
+    Move,
+    NsResize,
+    EwResize,
+    NwseResize,
+    NeswResize,
+}
 
 pub(crate) const HANDLE_RADIUS: f32 = 6.;
 
@@ -44,12 +53,12 @@ impl Handle {
             .map(|(handle, _)| handle)
     }
 
-    pub(super) fn cursor(self) -> CursorIcon {
+    pub(super) fn cursor(self) -> EditorCursor {
         match (self.0, self.1) {
-            (0, _) => CursorIcon::NsResize,
-            (_, 0) => CursorIcon::EwResize,
-            (x, y) if x == y => CursorIcon::NwseResize,
-            _ => CursorIcon::NeswResize,
+            (0, _) => EditorCursor::NsResize,
+            (_, 0) => EditorCursor::EwResize,
+            (x, y) if x == y => EditorCursor::NwseResize,
+            _ => EditorCursor::NeswResize,
         }
     }
 
@@ -85,7 +94,7 @@ pub(super) enum Gesture {
         start: Point,
         handle: Handle,
     },
-    Draw,
+    Draw(Extents),
 }
 
 impl Gesture {
@@ -103,7 +112,7 @@ impl Gesture {
             }
             Self::Resize { rect, start, .. } if start == point => Some(rect),
             Self::Resize { rect, handle, .. } => handle.resize(rect, point, width, height),
-            Self::Draw => None,
+            Self::Draw(_) => None,
         }
     }
 }

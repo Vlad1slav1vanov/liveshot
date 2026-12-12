@@ -1,0 +1,311 @@
+use super::{
+    State,
+    availability::{Availability, Occupied},
+    presentation::{self, Context},
+};
+use crate::{
+    model::Command,
+    recording::{Stage, Status},
+    settings::{SHORTCUT_COUNT, SHORTCUTS},
+};
+
+fn context(busy: Occupied, status: Option<&Status>) -> Context {
+    Context {
+        gate: Availability {
+            busy,
+            status: status.cloned(),
+            safe_settings: false,
+            result: None,
+        },
+        automatic: true,
+        audio: Default::default(),
+        conflict: false,
+    }
+}
+
+fn update(menu: &mut State, busy: Occupied, status: Option<&Status>) {
+    let labels = std::array::from_fn(|i| (SHORTCUTS[i].command() == Command::Gif).then_some("F8"));
+    menu.sync(context(busy, status), labels, "", |_| Ok(()))
+        .unwrap();
+}
+
+#[test]
+fn unavailable_binding_keeps_gif_in_the_menu_without_advertising_a_key() {
+    let mut ctx = context(Occupied::Free, None);
+    ctx.automatic = false;
+    ctx.gate.result = Some(1);
+    ctx.conflict = true;
+    let mut menu = State::default();
+    menu.sync(ctx, [None; SHORTCUT_COUNT], "", |_| Ok(()))
+        .unwrap();
+    assert!(menu.accepts(menu.view.revision, Command::Gif));
+    assert!(menu.accepts(menu.view.revision, Command::VideoArea));
+    assert!(menu.accepts(menu.view.revision, Command::ShowResult));
+    assert!(!menu.accepts(menu.view.revision, Command::AreaEdit));
+    assert!(menu.view.rows.iter().any(|r| r.label == "Записать GIF"));
+    assert!(
+        menu.view
+            .rows
+            .iter()
+            .any(|r| r.label.contains("проверьте сочетания"))
+    );
+    assert_eq!(
+        menu.view
+            .rows
+            .iter()
+            .filter(|r| r.label == "Пипетка")
+            .count(),
+        usize::from(cfg!(windows))
+    );
+}
+
+#[test]
+fn only_idle_starts_capture_and_only_current_session_can_stop() {
+    use Command::*;
+    let mut menu = State::default();
+    for occupied in [
+        Occupied::Free,
+        Occupied::Waiting,
+        Occupied::Editing,
+        Occupied::Selecting,
+        Occupied::Saving,
+        Occupied::Binding,
+        #[cfg(windows)]
+        Occupied::Picker,
+    ] {
+        update(&mut menu, occupied, None);
+        for cmd in [
+            Area,
+            AreaEdit,
+            Full,
+            Gif,
+            VideoArea,
+            Video,
+            #[cfg(windows)]
+            PickColor,
+        ] {
+            assert_eq!(
+                menu.accepts(menu.view.revision, cmd),
+                occupied == Occupied::Free
+            );
+        }
+        assert!(menu.accepts(menu.view.revision, Quit));
+        assert!(!menu.accepts(menu.view.revision, StopGif));
+    }
+    for is_gif in [true, false] {
+        for stage in [
+            Stage::Countdown(3),
+            Stage::Starting,
+            Stage::Capturing,
+            Stage::Finishing {
+                exit_requested: false,
+            },
+        ] {
+            let mut status = Status {
+                id: 5,
+                is_gif,
+                stage,
+                timer: Some("01:05".into()),
+                audio: None,
+            };
+            update(&mut menu, Occupied::Free, Some(&status));
+            let rev = menu.view.revision;
+            let stop = if is_gif { StopGif } else { StopVideo };
+            assert_eq!(
+                menu.accepts(rev, stop),
+                !matches!(stage, Stage::Finishing { .. })
+            );
+            assert!(!menu.accepts(rev, if is_gif { StopVideo } else { StopGif }));
+            assert!(!menu.accepts(rev, Area) && !menu.accepts(rev, Video));
+            if stage == Stage::Capturing {
+                assert!(menu.view.title.contains("01:05"));
+                assert_eq!(menu.view.rows[0].label.contains("F8"), is_gif);
+                status.timer = None;
+                update(&mut menu, Occupied::Free, Some(&status));
+                assert!(menu.accepts(rev, stop));
+                assert!(!menu.view.title.contains("01:05"));
+            }
+            status.id += 1;
+            update(&mut menu, Occupied::Free, Some(&status));
+            assert!(!menu.accepts(rev, stop));
+        }
+    }
+}
+
+#[test]
+fn source_and_safe_display_are_checked_for_each_phase() {
+    use Command::*;
+    for is_gif in [true, false] {
+        let (start, stop, other) = if is_gif {
+            (Gif, StopGif, Video)
+        } else {
+            (Video, StopVideo, Gif)
+        };
+        for stage in [
+            Stage::Countdown(3),
+            Stage::Starting,
+            Stage::Capturing,
+            Stage::Finishing {
+                exit_requested: false,
+            },
+        ] {
+            let status = Status {
+                id: 1,
+                is_gif,
+                stage,
+                timer: None,
+                audio: None,
+            };
+            let mut ctx = context(Occupied::Waiting, Some(&status));
+            assert!(!ctx.gate.allows(start, true));
+            assert!(!ctx.gate.allows(other, false));
+            let stoppable = !matches!(stage, Stage::Finishing { .. });
+            assert_eq!(ctx.gate.allows(start, false), stoppable);
+            assert_eq!(ctx.gate.allows(stop, true), stoppable);
+            for safe in [false, true] {
+                ctx.gate.safe_settings = safe;
+                for from_menu in [false, true] {
+                    assert_eq!(
+                        ctx.gate.allows(Settings, from_menu),
+                        safe && stage == Stage::Capturing
+                    );
+                    assert!(ctx.gate.allows(Quit, from_menu));
+                }
+                let view = presentation::build(&ctx, [None; SHORTCUT_COUNT], "");
+                for row in view.rows {
+                    if let Some(cmd) = row.action {
+                        assert_eq!(row.enabled, ctx.gate.allows(cmd, true));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn failed_publish_retries_without_rebuilding_or_accepting_old_actions() {
+    let mut state = State::default();
+    update(&mut state, Occupied::Free, None);
+    let old = state.view.revision;
+    let labels = [None; SHORTCUT_COUNT];
+    let ctx = context(Occupied::Editing, None);
+    state
+        .sync(ctx.clone(), labels, "", |_| anyhow::bail!("shell refused"))
+        .unwrap_err();
+    assert!(!state.accepts(old, Command::Area));
+    let mut updates = 0;
+    for _ in 0..2 {
+        state
+            .sync(ctx.clone(), labels, "", |_| {
+                updates += 1;
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert_eq!(updates, 1);
+    assert_eq!(state.builds, 2);
+}
+
+#[test]
+fn result_replacement_and_display_loss_reject_actions_from_open_menu() {
+    let mut state = State::default();
+    let mut ctx = context(Occupied::Free, None);
+    let labels = [None; SHORTCUT_COUNT];
+    ctx.gate.result = Some(1);
+    state.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    let result = state.view.revision;
+    assert!(state.accepts(result, Command::ShowResult));
+    ctx.gate.result = Some(2);
+    state.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    assert!(!state.accepts(result, Command::ShowResult));
+    assert!(state.accepts(state.view.revision, Command::ShowResult));
+
+    ctx.gate.status = Some(Status {
+        id: 8,
+        is_gif: false,
+        stage: Stage::Capturing,
+        timer: None,
+        audio: None,
+    });
+    ctx.gate.safe_settings = true;
+    state.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    let safe = state.view.revision;
+    assert!(state.accepts(safe, Command::Settings));
+    ctx.gate.safe_settings = false;
+    state.sync(ctx, labels, "", |_| Ok(())).unwrap();
+    assert!(!state.accepts(safe, Command::Settings));
+    assert!(!state.accepts(state.view.revision, Command::Settings));
+}
+
+#[test]
+fn identical_inputs_skip_menu_construction_but_labels_and_warnings_refresh() {
+    let mut state = State::default();
+    let mut labels = [None; SHORTCUT_COUNT];
+    let mut updates = 0;
+    let mut ctx = context(Occupied::Free, None);
+    for busy in [Occupied::Free, Occupied::Editing, Occupied::Free] {
+        ctx.gate.busy = busy;
+        for _ in 0..120 {
+            state
+                .sync(ctx.clone(), labels, "", |_| {
+                    updates += 1;
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
+    assert_eq!((state.builds, updates), (3, 3));
+    labels[0] = Some("F1");
+    state.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    assert!(state.view.rows.iter().any(|r| r.label.ends_with("F1")));
+    ctx.gate.status = Some(Status {
+        id: 42,
+        is_gif: true,
+        stage: Stage::Capturing,
+        timer: None,
+        audio: None,
+    });
+    state.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    state.sync(ctx, labels, "Ошибка", |_| Ok(())).unwrap();
+    assert_eq!(state.view.rows[1].label, "Ошибка");
+}
+
+#[test]
+#[ignore = "release measurement of unchanged menu inputs"]
+fn measure_menu_updates() {
+    const N: usize = 120;
+    let labels = [Some("F8"); SHORTCUT_COUNT];
+    for phase in [Occupied::Free, Occupied::Editing] {
+        let mut state = State::default();
+        let ctx = context(phase, None);
+        state.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+        for run in 0..3 {
+            for cached in [run % 2 != 0, run % 2 == 0] {
+                // The old editor already skipped rebuilds on pointer motion.
+                // In the other windows it recomputed unchanged rows.
+                state.force_build = !cached && phase != Occupied::Editing;
+                let start = std::time::Instant::now();
+                let before = state.builds;
+                for _ in 0..N {
+                    let context = std::hint::black_box(ctx.clone());
+                    state
+                        .sync(context, labels, "", |_| panic!("unexpected native call"))
+                        .unwrap();
+                }
+                let elapsed = start.elapsed();
+                let builds = state.builds - before;
+                eprintln!(
+                    "menu {phase:?} run={run} cached={cached} n={N} builds={builds} elapsed={elapsed:?}"
+                );
+                assert_eq!(
+                    builds,
+                    if cached || phase == Occupied::Editing {
+                        0
+                    } else {
+                        N
+                    }
+                );
+            }
+        }
+    }
+}

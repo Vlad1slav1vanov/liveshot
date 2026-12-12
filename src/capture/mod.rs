@@ -1,4 +1,8 @@
-use crate::model::{Capture, Command};
+mod frame;
+pub use frame::{Capture, Display};
+#[cfg(any(windows, test))]
+pub(crate) mod picker;
+use crate::model::Command;
 use anyhow::Result;
 
 #[cfg(target_os = "macos")]

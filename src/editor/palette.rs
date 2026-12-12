@@ -1,4 +1,4 @@
-use super::LineEdit;
+use super::{Editor, LineEdit, PALETTE};
 use crate::model::rgb_hex;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -124,4 +124,72 @@ pub(crate) fn hue_rgb(hue: f32) -> [f32; 3] {
 
 pub(crate) fn shade_rgb(pure: [f32; 3], saturation: f32, value: f32) -> [u8; 3] {
     pure.map(|ch| ((1. - (1. - ch) * saturation) * value * 255.).round() as u8)
+}
+
+impl Editor {
+    pub fn color(&self) -> [u8; 3] {
+        self.color
+    }
+
+    pub(crate) fn close_palette(&mut self) -> bool {
+        std::mem::take(&mut self.choosing_width) || self.palette.take().is_some()
+    }
+
+    pub(crate) fn choose_preset(&mut self, index: usize) {
+        if let Some(palette) = &mut self.palette
+            && let Some(&rgb) = PALETTE.get(index)
+        {
+            *palette = Palette::new(rgb);
+            self.color = rgb;
+        }
+    }
+
+    pub(crate) fn choose_gradient(&mut self, hue: Option<f32>, shade: Option<(f32, f32)>) {
+        if let Some(palette) = &mut self.palette {
+            self.color = palette.choose_gradient(hue, shade);
+        }
+    }
+
+    pub(crate) fn focus_hex(&mut self, index: usize) {
+        if let Some(palette) = &mut self.palette {
+            palette.focus_hex(index);
+        }
+    }
+
+    pub(crate) fn hex_key(
+        &mut self,
+        key: &Key,
+        modifiers: ModifiersState,
+        text: Option<&str>,
+    ) -> bool {
+        let Some(palette) = self
+            .palette
+            .as_mut()
+            .filter(|palette| palette.edit.is_some())
+        else {
+            return false;
+        };
+        let (rgb, changed) = palette.key(key, modifiers, text);
+        if changed {
+            self.draft_revision = self.draft_revision.wrapping_add(1);
+        }
+        if let Some(rgb) = rgb {
+            self.color = rgb;
+        }
+        true
+    }
+
+    pub(crate) fn insert_hex(&mut self, text: &str) -> bool {
+        let Some(palette) = self
+            .palette
+            .as_mut()
+            .filter(|palette| palette.edit.is_some())
+        else {
+            return false;
+        };
+        if palette.insert(text) {
+            self.draft_revision = self.draft_revision.wrapping_add(1);
+        }
+        true
+    }
 }

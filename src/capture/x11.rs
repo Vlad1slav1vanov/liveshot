@@ -1,4 +1,4 @@
-use crate::model::Capture;
+use crate::capture::Capture;
 use anyhow::{Context, Result, ensure};
 use tiny_skia::Pixmap;
 use x11rb::{
@@ -83,7 +83,7 @@ pub fn capture() -> Result<Capture> {
 
     Ok(Capture {
         pixels,
-        display: Some(crate::model::Display::Origin(m.x.into(), m.y.into())),
+        display: Some(crate::capture::Display::Origin(m.x.into(), m.y.into())),
         selected: false,
     })
 }

@@ -1,9 +1,8 @@
+mod capture;
 mod commands;
-mod editor_input;
 mod events;
 mod input;
-#[cfg(any(windows, target_os = "macos"))]
-pub(crate) mod menu;
+mod menu;
 #[cfg(windows)]
 mod picker;
 #[cfg(any(windows, target_os = "macos"))]
@@ -12,16 +11,14 @@ mod preferences;
 #[cfg(any(windows, target_os = "macos"))]
 mod recording;
 #[cfg(any(windows, target_os = "macos"))]
-pub(crate) mod result;
+mod result;
 mod shortcuts;
-#[cfg(any(windows, target_os = "macos"))]
-mod video;
 
-pub(crate) use events::Event;
+use events::Event;
 use shortcuts::ShortcutEdit;
 
 #[cfg(target_os = "linux")]
-use crate::capture;
+use crate::capture::is_wayland;
 #[cfg(any(target_os = "linux", windows))]
 use crate::instance;
 use crate::{
@@ -61,7 +58,10 @@ pub(crate) fn run(initial: Option<Command>, background: bool) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     let Some(_instance) = instance::Instance::acquire(
         initial.unwrap_or(Command::Settings),
-        proxy.clone(),
+        {
+            let proxy = proxy.clone();
+            move |command| proxy.send_event(Event::Command(command)).is_ok()
+        },
         background,
     )?
     else {
@@ -104,7 +104,7 @@ struct App {
 
     ui: Option<WindowUi>,
     editor: Option<Editor>,
-    busy: bool,
+    capture: capture::Operation,
     #[cfg(windows)]
     picker: picker::Picker,
     #[cfg(windows)]
@@ -119,7 +119,6 @@ struct App {
     modifiers: ModifiersState,
     notice: String,
     timing: Option<Instant>,
-    trace_capture_started: Option<u64>,
 }
 
 impl App {
@@ -150,7 +149,7 @@ impl App {
             access_required: false,
             ui: None,
             editor: None,
-            busy: false,
+            capture: Default::default(),
             #[cfg(windows)]
             picker: picker::Picker::Idle,
             #[cfg(windows)]
@@ -164,7 +163,6 @@ impl App {
             modifiers: ModifiersState::empty(),
             notice: String::new(),
             timing: None,
-            trace_capture_started: None,
         })
     }
 
@@ -238,7 +236,7 @@ impl App {
 
             let notice = self.notice.as_str();
             #[cfg(target_os = "linux")]
-            let notice = if notice.is_empty() && capture::is_wayland() && self.portal.is_none() {
+            let notice = if notice.is_empty() && is_wayland() && self.portal.is_none() {
                 "Назначьте команды в настройках клавиатуры рабочего стола."
             } else {
                 notice

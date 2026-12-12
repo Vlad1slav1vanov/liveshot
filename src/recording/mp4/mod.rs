@@ -1,0 +1,214 @@
+mod audio;
+#[cfg(any(windows, test))]
+mod cursor;
+mod frame;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(test)]
+mod tests;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "macos")]
+use macos as platform;
+
+#[cfg(windows)]
+use windows as platform;
+
+mod target;
+mod timeline;
+
+use super::{Format, Saved};
+use crate::{settings::AudioSources, storage};
+use anyhow::{Context, Result};
+use audio::{Mixer, SECOND};
+use frame::Frame;
+use std::{
+    fmt,
+    path::Path,
+    sync::mpsc::{Receiver, RecvTimeoutError},
+    time::{Duration, Instant},
+};
+pub(crate) use target::Target;
+use timeline::{audio_until, check_cancelled, next_frame_index, wait_for_picture};
+
+#[derive(Debug)]
+pub(crate) struct Cancelled;
+impl fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Подготовка записи отменена")
+    }
+}
+impl std::error::Error for Cancelled {}
+
+pub(crate) struct Options {
+    pub audio: AudioSources,
+    pub show_cursor: bool,
+    pub preview: bool,
+}
+
+struct Encoded {
+    size: (u32, u32),
+    duration: Duration,
+    interrupted: Option<String>,
+    preview: Option<tiny_skia::Pixmap>,
+}
+
+impl Encoded {
+    fn published(self, path: std::path::PathBuf) -> Saved {
+        Saved {
+            path,
+            format: Format::Mp4,
+            size: self.size,
+            duration: self.duration,
+            interrupted: self.interrupted,
+            preview: self.preview,
+        }
+    }
+}
+
+pub(crate) fn save(
+    target: Target,
+    options: Options,
+    dir: &Path,
+    stop: &Receiver<Instant>,
+    started: impl FnOnce(Instant),
+) -> Result<Saved> {
+    let (path, encoded) = storage::save_video(dir, |path| {
+        check_cancelled(stop)?;
+        #[cfg(windows)]
+        let _com = platform::Apartment::new()?;
+        let source = platform::Source::new(target, options.audio, options.show_cursor)?;
+        encode(source, options, path, stop, started)
+    })?;
+    Ok(encoded.published(path))
+}
+
+trait Pictures {
+    fn frame(&mut self) -> &mut Frame;
+    fn poll(&mut self, mixer: &mut Mixer) -> Result<bool>;
+}
+
+impl Pictures for platform::Source {
+    fn frame(&mut self) -> &mut Frame {
+        &mut self.frame
+    }
+    fn poll(&mut self, mixer: &mut Mixer) -> Result<bool> {
+        self.poll(mixer)
+    }
+}
+
+fn encode(
+    mut source: impl Pictures,
+    options: Options,
+    path: &Path,
+    stop: &Receiver<Instant>,
+    started: impl FnOnce(Instant),
+) -> Result<Encoded> {
+    check_cancelled(stop)?;
+    let audio = options.audio;
+    let has_audio = audio.microphone || audio.system;
+    let mut writer = platform::Writer::new(path, source.frame().size, has_audio)?;
+    let mut mixer = Mixer::new(audio);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let wall = wait_for_picture(stop, deadline, || source.poll(&mut mixer))?;
+    let origin = platform::clock();
+    started(wall);
+    let size = source.frame().size;
+    let thumbnail = options
+        .preview
+        .then(|| preview_frame(source.frame()))
+        .flatten();
+    let mut pending = vec![0; source.frame().pixels.len()];
+    std::mem::swap(&mut pending, &mut source.frame().pixels);
+    let mut pts = 0;
+    let mut index = 0;
+    let mut interrupted = None;
+    let end = loop {
+        let next = (index + 1) * SECOND / 30;
+        let due = wall + Duration::from_nanos(next as u64 * 100);
+        let stopped = match stop.recv_timeout(due.saturating_duration_since(Instant::now())) {
+            Ok(at) => Some(at),
+            Err(RecvTimeoutError::Disconnected) => Some(Instant::now()),
+            Err(RecvTimeoutError::Timeout) => None,
+        };
+        let update = source.poll(&mut mixer);
+        let stopped = stopped.or_else(|| stop.try_recv().ok());
+        let now = stopped.unwrap_or_else(Instant::now);
+        let elapsed = (now.saturating_duration_since(wall).as_nanos() / 100) as i64;
+        index = next_frame_index(index, elapsed);
+        let end = if stopped.is_some() {
+            elapsed
+        } else {
+            index * SECOND / 30
+        }
+        .max(pts + 1);
+        writer.video(&pending, pts, end - pts)?;
+        pts = end;
+        match update {
+            Ok(true) => std::mem::swap(&mut pending, &mut source.frame().pixels),
+            Ok(false) => {}
+            Err(error) => {
+                interrupted = Some(format!("{error:#}"));
+                break end;
+            }
+        }
+        if stopped.is_some() {
+            break end;
+        }
+        if has_audio {
+            // Endpoint packets arrive in batches after their presentation time.
+            audio_until(
+                &mut writer,
+                &mut mixer,
+                origin,
+                end.saturating_sub(SECOND / 10),
+            )?;
+        }
+    };
+    drop(source);
+    let finalize = (|| -> Result<()> {
+        if has_audio {
+            audio_until(&mut writer, &mut mixer, origin, end)?;
+        }
+        writer.finish(end)
+    })();
+    if let Some(reason) = &interrupted {
+        finalize.with_context(|| format!("{reason}. Не удалось завершить фрагмент"))?;
+    } else {
+        finalize?;
+    }
+    Ok(Encoded {
+        size: (size.width(), size.height()),
+        duration: Duration::from_nanos(end as u64 * 100),
+        interrupted,
+        preview: thumbnail,
+    })
+}
+
+// Keep only a reduced copy of the first frame while the encoder owns the video.
+fn preview_frame(frame: &frame::Frame) -> Option<tiny_skia::Pixmap> {
+    let (w, h) = (frame.size.width(), frame.size.height());
+    let scale = (160. / w as f64).min(90. / h as f64).min(1.);
+    let width = ((w as f64 * scale).round() as u32).max(1);
+    let height = ((h as f64 * scale).round() as u32).max(1);
+    let mut image = tiny_skia::Pixmap::new(width, height)?;
+    for (row, pixels) in image
+        .data_mut()
+        .chunks_exact_mut(4 * width as usize)
+        .enumerate()
+    {
+        let y = row * h as usize / height as usize;
+        for (col, out) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = col * w as usize / width as usize;
+            let p = (y * w as usize + x) * 4;
+            out.copy_from_slice(&[
+                frame.pixels[p + 2],
+                frame.pixels[p + 1],
+                frame.pixels[p],
+                255,
+            ]);
+        }
+    }
+    Some(image)
+}

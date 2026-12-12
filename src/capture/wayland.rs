@@ -20,7 +20,7 @@ impl std::fmt::Display for AccessRequired {
 impl std::error::Error for AccessRequired {}
 
 pub fn request_access() -> Result<()> {
-    crate::portals::runtime()?.block_on(async {
+    crate::platform::linux::portals::runtime()?.block_on(async {
         let portal = ScreenshotProxy::new().await?;
         let response = portal
             .screenshot(None, ScreenshotOptions::default().set_interactive(false))
@@ -32,9 +32,9 @@ pub fn request_access() -> Result<()> {
 }
 
 pub fn capture(command: Command, single_monitor: Option<(u32, u32)>) -> Result<Option<Capture>> {
-    let rt = crate::portals::runtime()?;
+    let rt = crate::platform::linux::portals::runtime()?;
     let result = rt.block_on(async {
-        crate::portals::register().await;
+        crate::platform::linux::portals::register().await;
 
         if command == Command::Area {
             screenshot(&ScreenshotProxy::new().await?, true).await

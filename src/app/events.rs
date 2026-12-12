@@ -1,9 +1,11 @@
 use super::App;
 #[cfg(not(target_os = "macos"))]
 use crate::model::Command;
-use crate::{controls, fonts::Fonts, model::Capture};
+#[cfg(target_os = "linux")]
+use crate::platform::linux::portals::PortalEvent;
+use crate::{capture::Capture, graphics::fonts::Fonts};
 use anyhow::Result;
-use std::{path::PathBuf, time::Instant};
+use std::time::Instant;
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -11,39 +13,33 @@ use winit::{
     window::WindowId,
 };
 
-pub(crate) enum Event {
+pub(super) enum Event {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     Command(Command),
     #[cfg(target_os = "linux")]
     Menu(Command),
     #[cfg(any(windows, target_os = "macos"))]
-    MenuAction(super::menu::Request),
+    MenuAction(crate::controls::tray::Request),
     #[cfg(any(windows, target_os = "macos"))]
-    Thumbnail(u64, super::result::Thumbnails),
+    Thumbnail(u64, super::result::Frames),
+    #[cfg(any(windows, target_os = "macos"))]
+    CopyPrepared(u64, Result<crate::controls::clipboard::Prepared>),
     Hotkey(u32),
-    Captured(super::commands::Plan, Result<Option<Capture>>),
+    Captured(Result<Option<Capture>>),
     #[cfg(windows)]
     PickerCaptured(u64, Result<crate::capture::PickerDesktop>),
     #[cfg(windows)]
     DisplaysChanged,
     #[cfg(any(windows, target_os = "macos"))]
-    GifStarted(u64, Instant),
+    RecordingStarted(crate::recording::SessionId, Instant),
     #[cfg(any(windows, target_os = "macos"))]
-    GifFinished(u64, Result<PathBuf>),
-    #[cfg(any(windows, target_os = "macos"))]
-    VideoStarted(u64, Instant),
-    #[cfg(any(windows, target_os = "macos"))]
-    VideoFinished(u64, Result<crate::video::Saved>),
+    RecordingFinished(crate::recording::SessionId, Result<crate::recording::Saved>),
     EditorFonts(WindowId, Box<Fonts>, Option<(u64, u64)>),
-    Saved(Result<PathBuf>, (u32, u32), Option<Capture>),
+    Saved(super::capture::export::Publication),
     #[cfg(target_os = "linux")]
-    PortalLabels([String; 2]),
-    #[cfg(target_os = "linux")]
-    PortalUnavailable(String),
+    Portal(PortalEvent),
     #[cfg(target_os = "linux")]
     ScreenshotAccess(Command, Result<()>),
-    #[cfg(target_os = "linux")]
-    Notice(String),
 }
 
 impl ApplicationHandler<Event> for App {
@@ -55,9 +51,9 @@ impl ApplicationHandler<Event> for App {
         self.initialized = true;
         #[cfg(target_os = "macos")]
         {
-            self.background |= crate::instance::login_launch();
+            self.background |= crate::platform::startup::login_launch();
         }
-        match controls::tray(self.proxy.clone()) {
+        match self.create_tray() {
             Ok(tray) => self.tray = Some(tray),
             Err(e) => eprintln!("Tray: {e:#}"),
         }
@@ -86,10 +82,12 @@ impl ApplicationHandler<Event> for App {
             Event::MenuAction(request) => self.menu_command(el, request),
             #[cfg(any(windows, target_os = "macos"))]
             Event::Thumbnail(id, images) => self.results.thumbnail(id, images),
+            #[cfg(any(windows, target_os = "macos"))]
+            Event::CopyPrepared(id, prepared) => self.results.finish_copy(id, prepared),
             #[cfg(target_os = "linux")]
             Event::Menu(cmd) => self.command(el, cmd, true),
             Event::Hotkey(id) => self.hotkey(el, id),
-            Event::Captured(cmd, result) => self.captured(el, cmd, result),
+            Event::Captured(result) => self.captured(el, result),
             #[cfg(windows)]
             Event::PickerCaptured(id, result) => self.picker_captured(el, id, result),
             #[cfg(windows)]
@@ -98,13 +96,9 @@ impl ApplicationHandler<Event> for App {
                 self.validate_picker_displays(el);
             }
             #[cfg(any(windows, target_os = "macos"))]
-            Event::GifStarted(id, at) => self.gif_started(id, at),
+            Event::RecordingStarted(id, at) => self.recording_started(id, at),
             #[cfg(any(windows, target_os = "macos"))]
-            Event::GifFinished(id, result) => self.gif_finished(el, id, result),
-            #[cfg(any(windows, target_os = "macos"))]
-            Event::VideoStarted(id, at) => self.video_started(id, at),
-            #[cfg(any(windows, target_os = "macos"))]
-            Event::VideoFinished(id, result) => self.video_finished(el, id, result),
+            Event::RecordingFinished(id, result) => self.recording_finished(el, id, result),
             Event::EditorFonts(window, fonts, timing) => {
                 if let Some(ui) = &mut self.ui
                     && ui.window.id() == window
@@ -124,20 +118,20 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
             }
-            Event::Saved(result, size, recovery) => {
-                self.busy = false;
+            Event::Saved(result) => {
+                self.capture = super::capture::Operation::Idle;
                 match result {
-                    Ok(path) => {
+                    Ok(output) => {
                         self.close();
                         #[cfg(any(windows, target_os = "macos"))]
-                        self.saved_png(path, size);
+                        self.saved_png(output);
                         #[cfg(target_os = "linux")]
-                        let _ = (path, size);
+                        let _ = output.path;
                     }
-                    Err(e) => {
+                    Err((e, recovery)) => {
                         let message = format!("Не удалось сохранить снимок. {e:#}");
                         if let Some(frame) = recovery {
-                            self.recover_full(el, frame, message)
+                            self.recover_full(el, *frame, message)
                         } else {
                             self.notice(el, message)
                         }
@@ -146,7 +140,7 @@ impl ApplicationHandler<Event> for App {
             }
             #[cfg(target_os = "linux")]
             Event::ScreenshotAccess(cmd, result) => {
-                self.busy = false;
+                self.capture = super::capture::Operation::Idle;
                 match result {
                     Ok(()) => {
                         self.access_required = false;
@@ -156,19 +150,20 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             #[cfg(target_os = "linux")]
-            Event::PortalLabels(labels) => {
-                self.labels = labels;
-                self.redraw();
-            }
-            #[cfg(target_os = "linux")]
-            Event::PortalUnavailable(reason) => {
-                self.portal = None;
-                self.labels = ["liveshot area".into(), "liveshot full".into()];
-                eprintln!("GlobalShortcuts: {reason}");
-                self.redraw();
-            }
-            #[cfg(target_os = "linux")]
-            Event::Notice(msg) => self.notice(el, msg),
+            Event::Portal(event) => match event {
+                PortalEvent::Command(command) => self.command(el, command, false),
+                PortalEvent::Labels(labels) => {
+                    self.labels = labels;
+                    self.redraw();
+                }
+                PortalEvent::Unavailable(reason) => {
+                    self.portal = None;
+                    self.labels = ["liveshot area".into(), "liveshot full".into()];
+                    eprintln!("GlobalShortcuts: {reason}");
+                    self.redraw();
+                }
+                PortalEvent::Notice(msg) => self.notice(el, msg),
+            },
         }
     }
 
@@ -195,7 +190,9 @@ impl ApplicationHandler<Event> for App {
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         #[cfg(any(windows, target_os = "macos"))]
         if self.recording_window_event(el, id, &event)
-            || self.results.input(id, &event, self.settings.theme)
+            || self
+                .results
+                .input(id, &event, self.settings.theme, &self.proxy)
         {
             return;
         }

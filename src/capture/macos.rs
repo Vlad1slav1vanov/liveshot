@@ -1,4 +1,4 @@
-use crate::model::Capture;
+use crate::capture::Capture;
 use anyhow::{Context, Result, bail, ensure};
 use block2::RcBlock;
 use core_graphics::{
@@ -112,7 +112,7 @@ pub(super) fn capture_display(id: u32) -> Result<Capture> {
 
                             Ok(Capture {
                                 pixels,
-                                display: Some(crate::model::Display::Mac(id)),
+                                display: Some(crate::capture::Display::Mac(id)),
                                 selected: false,
                             })
                         })();

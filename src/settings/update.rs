@@ -1,0 +1,110 @@
+use super::{Settings, Theme};
+use anyhow::{Context, Result};
+use std::path::{Path, PathBuf};
+use tempfile::NamedTempFile;
+#[cfg(any(windows, target_os = "macos"))]
+use {super::ShotAction, crate::model::AudioInput};
+
+/// Only changes that can be committed atomically to the profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProfileChange {
+    Notifications,
+    Theme(Theme),
+    #[cfg(any(windows, target_os = "macos"))]
+    Audio(AudioInput),
+    #[cfg(any(windows, target_os = "macos"))]
+    Area(ShotAction),
+    #[cfg(any(windows, target_os = "macos"))]
+    Full(ShotAction),
+    #[cfg(any(windows, target_os = "macos"))]
+    Countdown(u8),
+    #[cfg(any(windows, target_os = "macos"))]
+    Timer,
+    #[cfg(any(windows, target_os = "macos"))]
+    Border,
+    #[cfg(any(windows, target_os = "macos"))]
+    Cursor,
+}
+
+impl ProfileChange {
+    pub(crate) fn apply(self, profile: &mut Settings) {
+        match self {
+            Self::Notifications => profile.notifications = !profile.notifications,
+            Self::Theme(theme) => profile.theme = theme,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Audio(input) => {
+                let value = match input {
+                    AudioInput::Microphone => &mut profile.audio.microphone,
+                    AudioInput::System => &mut profile.audio.system,
+                };
+                *value = !*value;
+            }
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Area(action) => profile.area_action = action,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Full(action) => profile.full_action = action,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Countdown(seconds) => profile.countdown = seconds,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Timer => profile.show_timer = !profile.show_timer,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Border => profile.show_border = !profile.show_border,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Cursor => profile.show_cursor = !profile.show_cursor,
+        }
+    }
+}
+
+impl Settings {
+    pub(crate) fn update(&mut self, path: &Path, change: impl FnOnce(&mut Self)) -> Result<()> {
+        let mut next = self.clone();
+        change(&mut next);
+        next.write(path)
+            .with_context(|| format!("Не удалось сохранить настройки в {}", path.display()))?;
+        *self = next;
+        Ok(())
+    }
+
+    pub fn location() -> Result<PathBuf> {
+        Ok(dirs::config_dir()
+            .context("User settings folder is unavailable")?
+            .join("liveshot/settings.json"))
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).context("Invalid Liveshot settings")?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn write(&self, path: &Path) -> Result<()> {
+        let dir = path.parent().context("Missing settings directory")?;
+        std::fs::create_dir_all(dir)?;
+
+        let mut f = NamedTempFile::new_in(dir)?;
+        serde_json::to_writer_pretty(f.as_file_mut(), self)?;
+        f.persist(path)?;
+        Ok(())
+    }
+
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.directory.clone().or_else(Self::default_folder)
+    }
+
+    fn default_folder() -> Option<PathBuf> {
+        dirs::picture_dir().map(|path| path.join("Liveshot"))
+    }
+
+    pub fn destination(configured: Option<PathBuf>) -> Result<PathBuf> {
+        if let Some(dir) = configured {
+            return Ok(dir);
+        }
+
+        let dir =
+            Self::default_folder().context("Выберите папку сохранения в настройках Liveshot")?;
+        std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
+        Ok(dir)
+    }
+}

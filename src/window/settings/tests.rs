@@ -1,3 +1,5 @@
+mod cache;
+
 use super::*;
 use crate::{controls::NativeKeys, settings::SHORTCUTS};
 
@@ -192,14 +194,14 @@ fn choices_persist_atomically_and_a_failed_choice_shows_its_own_error() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("profile.json");
     for preference in [
-        Set::Area(ShotAction::Copy),
-        Set::Full(ShotAction::Edit),
-        Set::Countdown(3),
-        Set::Timer,
-        Set::Border,
-        Set::Cursor,
-        Set::Notifications,
-        Set::Theme(Theme::Dark),
+        ProfileChange::Area(ShotAction::Copy),
+        ProfileChange::Full(ShotAction::Edit),
+        ProfileChange::Countdown(3),
+        ProfileChange::Timer,
+        ProfileChange::Border,
+        ProfileChange::Cursor,
+        ProfileChange::Notifications,
+        ProfileChange::Theme(Theme::Dark),
     ] {
         data.profile.update(&file, |s| preference.apply(s)).unwrap();
         assert_eq!(Settings::load(&file).unwrap(), data.profile);
@@ -212,12 +214,15 @@ fn choices_persist_atomically_and_a_failed_choice_shows_its_own_error() {
     assert_eq!(data.profile.theme, Theme::Dark);
     let failed = data
         .profile
-        .update(temp.path(), |s| Set::Timer.apply(s))
+        .update(temp.path(), |s| ProfileChange::Timer.apply(s))
         .unwrap_err();
     assert_eq!(data.profile, Settings::load(&file).unwrap());
     let mut view = SettingsView {
         page: Recording,
-        error: Some((Action::Setting(Set::Timer), format!("{failed:#}"))),
+        error: Some((
+            Action::Setting(Set::Profile(ProfileChange::Timer)),
+            format!("{failed:#}"),
+        )),
         ..Default::default()
     };
     let mut fonts = Fonts::default();
@@ -226,8 +231,9 @@ fn choices_persist_atomically_and_a_failed_choice_shows_its_own_error() {
         .rows
         .iter()
         .position(|row| {
-            row.button()
-                .is_some_and(|(_, b)| b.action == Action::Setting(Set::Timer))
+            row.button().is_some_and(|(_, b)| {
+                b.action == Action::Setting(Set::Profile(ProfileChange::Timer))
+            })
         })
         .unwrap();
     assert!(matches!(

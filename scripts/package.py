@@ -74,7 +74,7 @@ def main():
             subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)], check=True)
         elif windows:
             archive = dist / (stem + ".zip")
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
                 out.write(binary, "liveshot.exe")
                 for name, source in notices.items():
                     out.write(source, name)

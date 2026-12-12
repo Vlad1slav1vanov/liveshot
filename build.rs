@@ -5,10 +5,13 @@ use resvg::{tiny_skia, usvg};
 fn main() -> Result<(), Box<dyn Error>> {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let files = [
-            "src/video/macos/capture.m",
-            "src/video/macos/writer.m",
-            "src/controls/tray/notice.m",
-            "src/instance/login.m",
+            "src/recording/macos/capture.m",
+            "src/recording/mp4/macos/writer.m",
+            "src/controls/tray/observer.m",
+            "src/controls/clipboard/pasteboard.m",
+            "src/window/result/card.m",
+            "src/platform/accessibility.m",
+            "src/platform/startup/login.m",
         ];
         for file in files {
             println!("cargo:rerun-if-changed={file}");

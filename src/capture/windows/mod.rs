@@ -8,7 +8,7 @@ mod tests;
 pub(crate) use picker::{PickerDesktop, capture_picker_desktop, physical_cursor};
 pub use recording::{RecordingDisplay, RecordingRegion};
 
-use crate::model::{Capture, Display};
+use crate::capture::{Capture, Display};
 use anyhow::{Context, Result, ensure};
 use std::{
     io,
