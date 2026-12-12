@@ -67,6 +67,10 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --locked --all-targets -- -D warnings
+          # Windows Shell expands 8.3 aliases in shortcut targets. Use the runner's full path.
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"
+          fi
           cargo test --locked
       - name: Check licenses, documentation and packaging tests
         run: |
