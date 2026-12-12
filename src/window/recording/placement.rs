@@ -136,10 +136,16 @@ impl Display {
         } else if video {
             328.
         } else {
-            258.
+            220.
         });
         let height = self.px(if video && !countdown { 56. } else { 48. });
-        let action = self.px(if countdown { 94. } else { 86. });
+        let action = if countdown {
+            self.px(94.)
+        } else if video {
+            self.px(86.)
+        } else {
+            height
+        };
         let min_x = s.left() + margin;
         // Leave the menu bar and the taskbar usable.
         let min_y = s.top() + self.px(36.);
@@ -161,6 +167,8 @@ impl Display {
             .find(|&(x, y)| (min_x..=max_x).contains(&x) && (min_y..=max_y).contains(&y))?
         } else if countdown {
             ((min_x + max_x) / 2, (min_y + max_y) / 2)
+        } else if !video {
+            (max_x, max_y)
         } else {
             ((min_x + max_x) / 2, max_y)
         };
@@ -185,14 +193,25 @@ impl Display {
         ])
     }
 
-    fn border(self, r: IntRect) -> impl Iterator<Item = Zone> {
+    fn border(self, r: IntRect, gif: bool) -> impl Iterator<Item = Zone> {
         let n = self.px(2.);
         let (x, y, w, h) = (r.left(), r.top(), r.width(), r.height());
+        // GIF excludes our windows from capture, so an edge that would fall
+        // off-screen can sit on the display boundary without cropping pixels.
+        let edge = |pos: i32, min: i32, max: i32| {
+            if gif && max - min >= n {
+                pos.clamp(min, max - n)
+            } else {
+                pos
+            }
+        };
+        let top = |y| edge(y, self.bounds.top(), self.bounds.bottom());
+        let left = |x| edge(x, self.bounds.left(), self.bounds.right());
         [
-            IntRect::from_xywh(x, y - n, w, n as u32),
-            IntRect::from_xywh(x, r.bottom(), w, n as u32),
-            IntRect::from_xywh(x - n, y, n as u32, h),
-            IntRect::from_xywh(r.right(), y, n as u32, h),
+            IntRect::from_xywh(x, top(y - n), w, n as u32),
+            IntRect::from_xywh(x, top(r.bottom()), w, n as u32),
+            IntRect::from_xywh(left(x - n), y, n as u32, h),
+            IntRect::from_xywh(left(r.right()), y, n as u32, h),
         ]
         .into_iter()
         .flatten()
@@ -229,6 +248,13 @@ pub(super) fn layout(
                     .filter(|s| s.id != target.id)
                     .find_map(|s| s.controls(None, !status.is_gif, false))
             })
+            .or_else(|| {
+                if status.is_gif {
+                    target.controls(None, false, false)
+                } else {
+                    None
+                }
+            })
     };
     let mut zones: Vec<_> = panels.into_iter().flatten().collect();
     if matches!(status.stage, Stage::Finishing { .. })
@@ -244,7 +270,7 @@ pub(super) fn layout(
         zones.truncate(1);
     }
     if border && status.stage == Stage::Capturing && placement.region.is_some() {
-        zones.extend(target.border(area));
+        zones.extend(target.border(area, status.is_gif));
     }
     zones
 }

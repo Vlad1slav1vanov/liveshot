@@ -1,6 +1,109 @@
 use super::*;
 
 #[test]
+fn gif_actions_follow_the_selection_and_avoid_handles_and_dimensions() {
+    let panel_for = |x, y, right, bottom| {
+        let mut editor = sample_editor(1120, 700);
+        editor.set_mode(CaptureMode::Gif);
+        editor.press(Point::new(x, y), 6.);
+        editor.release(Point::new(right, bottom));
+        let layout = sample_layout(&editor, 1.5);
+        let panel = layout.toolbar.panels[1].unwrap();
+        assert_eq!(layout.window.to_rect().intersect(&panel), Some(panel));
+        assert!(
+            layout
+                .handles
+                .iter()
+                .flatten()
+                .all(|r| r.intersect(&panel).is_none())
+        );
+        assert!(layout.size.unwrap().bounds.intersect(&panel).is_none());
+        panel
+    };
+    assert!(panel_for(120., 160., 780., 480.).top() > 480.);
+    assert!(panel_for(120., 160., 780., 696.).bottom() < 160.);
+    assert!(panel_for(120., 4., 540., 696.).left() > 540.);
+    assert!(panel_for(580., 4., 1100., 696.).right() < 580.);
+    panel_for(0., 0., 1120., 700.);
+}
+
+#[test]
+fn gif_icons_accept_click_and_keyboard_with_localized_tooltips() {
+    use crate::window::{KeyOutcome, Press, controls::editor_key};
+    use std::time::Duration;
+    use winit::keyboard::NamedKey;
+
+    let mut editor = sample_editor(1120, 700);
+    editor.set_mode(CaptureMode::Gif);
+    editor.press(Point::new(100., 70.), 6.);
+    editor.release(Point::new(780., 410.));
+    let mut layout = sample_layout(&editor, 1.);
+    let targets: Vec<_> = layout.targets().collect();
+    let icon = |action| {
+        let button = layout
+            .toolbar
+            .buttons()
+            .find(|b| b.target.action == action)
+            .unwrap();
+        assert!(button.label.is_empty());
+        assert_eq!(button.target.bounds.width(), button.target.bounds.height());
+        button.target
+    };
+    let start = icon(Action::StartRecording);
+    let close = icon(Action::Close);
+    let mut state = Interaction::default();
+    assert_eq!(state.press(Some(start)), Press::Control);
+    assert_eq!(state.release(hit(&targets, center(close.bounds))), None);
+    assert_eq!(state.press(Some(start)), Press::Control);
+    assert_eq!(
+        state.release(hit(&targets, center(start.bounds))),
+        Some(Action::StartRecording)
+    );
+
+    let now = Instant::now();
+    let mut fonts = Fonts::default();
+    state.pointer_moved(Some(start), now, true);
+    layout.update_controls(
+        &mut state,
+        &targets,
+        Some(center(start.bounds)),
+        now + Duration::from_secs(1),
+        &mut fonts,
+        &Default::default(),
+    );
+    assert_eq!(layout.tooltip.as_ref().unwrap().text, "Начать запись");
+    let key = |state: &mut Interaction, key, backwards| {
+        editor_key(&targets, state, key, backwards, false)
+    };
+    key(&mut state, NamedKey::Tab, false);
+    assert_eq!(
+        state.focus,
+        Some(Action::Edit(EditAction::Mode(CaptureMode::Snapshot)))
+    );
+    key(&mut state, NamedKey::Tab, false);
+    assert_eq!(
+        key(&mut state, NamedKey::Enter, false),
+        KeyOutcome::Action(Action::StartRecording)
+    );
+    key(&mut state, NamedKey::Tab, false);
+    assert_eq!(
+        key(&mut state, NamedKey::Space, false),
+        KeyOutcome::Action(Action::Close)
+    );
+    layout.update_controls(
+        &mut state,
+        &targets,
+        None,
+        now,
+        &mut fonts,
+        &Default::default(),
+    );
+    assert_eq!(layout.tooltip.as_ref().unwrap().text, "Отмена · Esc");
+    key(&mut state, NamedKey::Tab, true);
+    assert_eq!(state.focus, Some(Action::StartRecording));
+}
+
+#[test]
 fn recording_actions_show_the_registered_stop_key_and_keep_the_same_selection() {
     let mut editor = sample_editor(1120, 680);
     editor.press(Point::new(124., 80.), 6.);
@@ -49,6 +152,12 @@ fn recording_actions_show_the_registered_stop_key_and_keep_the_same_selection() 
         let layout = preview.layout.as_ref().unwrap();
         let tooltip = layout.tooltip.as_ref().unwrap();
         assert!(tooltip.text.ends_with(key));
+        if mode == CaptureMode::Gif {
+            let start = layout.targets().find(|t| t.action == action).unwrap();
+            let dot = center(start.bounds);
+            let pixel = canvas.pixel(dot.x as u32, dot.y as u32).unwrap();
+            assert_eq!((pixel.red(), pixel.green(), pixel.blue()), (242, 82, 82));
+        }
         assert!(
             layout.toolbar.panels[1]
                 .unwrap()

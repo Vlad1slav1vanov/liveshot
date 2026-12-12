@@ -2,11 +2,15 @@
 //! accepts pointer events. Native shadows are disabled so every painted pixel
 //! belongs to one of the tested physical rectangles.
 mod input;
+#[cfg(target_os = "macos")]
+mod macos;
 mod paint;
 mod placement;
 #[cfg(test)]
 mod tests;
 mod widget;
+#[cfg(windows)]
+mod windows;
 pub(crate) use placement::Placement;
 use placement::{Display, Part, Zone, displays, layout};
 
@@ -115,7 +119,9 @@ impl Hud {
         if changed || self.dirty || self.tip != tip {
             self.dirty = false;
             self.tip = tip && self.hover.is_some();
-            let hint = self.tip.then_some(self.shortcut.as_deref()).flatten();
+            let hint = self
+                .tip
+                .then(|| control_hint(status.stage, self.shortcut.as_deref()));
             let result = self
                 .widgets
                 .iter_mut()
@@ -126,7 +132,7 @@ impl Hud {
                         &status,
                         self.hover.is_some(),
                         self.pressed,
-                        hint,
+                        hint.as_deref(),
                         self.theme,
                     )
                 });
@@ -206,5 +212,14 @@ impl Hud {
                 }
             }
         }
+    }
+}
+
+fn control_hint(stage: Stage, shortcut: Option<&str>) -> String {
+    match (stage, shortcut) {
+        (Stage::Countdown(_), Some(key)) => format!("Отмена · Esc / {key}"),
+        (Stage::Countdown(_), None) => "Отмена · Esc".into(),
+        (_, Some(key)) => format!("Стоп · {key}"),
+        (_, None) => "Стоп".into(),
     }
 }

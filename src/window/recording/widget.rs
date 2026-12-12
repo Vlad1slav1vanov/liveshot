@@ -1,3 +1,7 @@
+#[cfg(target_os = "macos")]
+use super::macos as native;
+#[cfg(windows)]
+use super::windows as native;
 use super::{
     Part, Zone,
     paint::{Appearance, draw},
@@ -19,7 +23,7 @@ pub(super) struct Widget {
     surface: Surface<Rc<Window>, Rc<Window>>,
     pixels: Pixmap,
     shown: bool,
-    countdown: bool,
+    inactive: Option<native::Handle>,
 }
 
 impl Widget {
@@ -35,27 +39,12 @@ impl Widget {
             .with_decorations(false)
             .with_resizable(false)
             .with_window_level(WindowLevel::AlwaysOnTop);
-        #[cfg(windows)]
-        let attrs = {
-            use winit::platform::windows::WindowAttributesExtWindows;
-            attrs
-                .with_skip_taskbar(true)
-                .with_content_protected(true)
-                .with_undecorated_shadow(false)
-                .with_position(origin)
-                .with_inner_size(size)
-        };
-        #[cfg(target_os = "macos")]
-        let attrs = {
-            use winit::platform::macos::WindowAttributesExtMacOS;
-            let scale = zone.display.scale;
-            attrs
-                .with_has_shadow(false)
-                .with_accepts_first_mouse(true)
-                .with_position(origin.to_logical::<f64>(scale))
-                .with_inner_size(size.to_logical::<f64>(scale))
-        };
+        let attrs = native::attributes(attrs, r, zone.display.scale);
         let window = Rc::new(el.create_window(attrs)?);
+        #[cfg(windows)]
+        if countdown {
+            crate::window::surface::disable_capture_transitions(&window)?;
+        }
         if window.inner_position()? != origin {
             window.set_outer_position(origin);
         }
@@ -67,6 +56,11 @@ impl Widget {
         } else {
             window.set_cursor(CursorIcon::Pointer);
         }
+        // Only the countdown button takes keyboard focus. Set up native
+        // capture exclusion and pointer pass-through before the first show.
+        let inactive = (!active)
+            .then(|| native::Handle::new(&window, zone.part == Part::Button))
+            .transpose()?;
         let context =
             softbuffer::Context::new(window.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
         let surface = Surface::new(&context, window.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -77,7 +71,7 @@ impl Widget {
             pixels: Pixmap::new(r.width(), r.height())
                 .context("Не удалось создать панель записи")?,
             shown: false,
-            countdown,
+            inactive,
         };
         ensure!(widget.correct_position(), "Система изменила границы панели");
         Ok(widget)
@@ -128,11 +122,11 @@ impl Widget {
         }
         buffer.present().map_err(|e| anyhow::anyhow!("{e}"))?;
         if !self.shown {
-            if self.countdown && self.zone.part == Part::Button {
+            if let Some(native) = &self.inactive {
+                native.show(true);
+            } else {
                 self.window.set_visible(true);
                 self.window.focus_window();
-            } else {
-                present_inactive(&self.window)?;
             }
             self.shown = true;
         }
@@ -142,43 +136,10 @@ impl Widget {
 
 impl Drop for Widget {
     fn drop(&mut self) {
-        self.window.set_visible(false);
+        if let Some(native) = &self.inactive {
+            native.show(false);
+        } else {
+            self.window.set_visible(false);
+        }
     }
-}
-
-// winit's set_visible(true) on macOS unconditionally makes the window key.
-#[cfg(target_os = "macos")]
-fn present_inactive(window: &Window) -> Result<()> {
-    use objc2::{msg_send, runtime::AnyObject};
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let RawWindowHandle::AppKit(raw) = window.window_handle()?.as_raw() else {
-        anyhow::bail!("Недоступно окно панели")
-    };
-    // The delegate and NSView remain owned by winit on the event-loop thread.
-    unsafe {
-        let view = raw.ns_view.as_ptr().cast::<AnyObject>();
-        let native: *mut AnyObject = msg_send![view, window];
-        ensure!(!native.is_null(), "Недоступно окно панели");
-        let _: () = msg_send![native, orderFrontRegardless];
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn present_inactive(window: &Window) -> Result<()> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE,
-    };
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let RawWindowHandle::Win32(raw) = window.window_handle()?.as_raw() else {
-        anyhow::bail!("Недоступно окно панели")
-    };
-    let hwnd = raw.hwnd.get() as *mut std::ffi::c_void;
-    // Keep the user's application in the foreground on the first click, too.
-    unsafe {
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize);
-    }
-    window.set_visible(true);
-    Ok(())
 }

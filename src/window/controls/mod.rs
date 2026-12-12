@@ -34,6 +34,7 @@ pub(super) enum Group {
     Tools,
     Modes,
     Output,
+    GifSetup,
     Popup,
 }
 

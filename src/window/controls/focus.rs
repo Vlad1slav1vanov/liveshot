@@ -98,18 +98,20 @@ pub(in crate::window) fn editor_key(
     }
     match key {
         NamedKey::Tab => {
-            let groups = [
-                None,
-                Some(Group::Tools),
-                Some(Group::Modes),
-                Some(Group::Output),
-            ]
-            .into_iter()
-            .filter(|group| group.is_none_or(|group| buttons(group).next().is_some()));
-            let next = step(groups, Some(group), backwards)
-                .flatten()
-                .and_then(|group| step(buttons(group), None, backwards));
-            state.keyboard_focus(next);
+            // Tab visits the canvas, one stop per group, and each GIF action.
+            let groups = [Group::Tools, Group::Modes, Group::Output]
+                .into_iter()
+                .filter_map(|g| {
+                    if group == Some(g) {
+                        current.map(|target| target.action)
+                    } else {
+                        step(buttons(g), None, backwards)
+                    }
+                });
+            let stops =
+                std::iter::once(None).chain(groups.chain(buttons(Group::GifSetup)).map(Some));
+            let focus = current.map(|target| target.action);
+            state.keyboard_focus(step(stops, Some(focus), backwards).flatten());
             KeyOutcome::Redraw
         }
         NamedKey::ArrowUp | NamedKey::ArrowDown if group == Some(Group::Tools) => {
@@ -121,7 +123,7 @@ pub(in crate::window) fn editor_key(
             KeyOutcome::Redraw
         }
         NamedKey::ArrowLeft | NamedKey::ArrowRight
-            if matches!(group, Some(Group::Output | Group::Modes)) =>
+            if matches!(group, Some(Group::Output | Group::Modes | Group::GifSetup)) =>
         {
             state.keyboard_focus(step(
                 buttons(group.unwrap_or(Group::Output)),

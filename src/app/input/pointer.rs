@@ -28,6 +28,7 @@ impl App {
             return;
         };
 
+        let pointer_changed = ui.pointer != Some(self.pointer);
         let controls_changed = ui.move_pointer(self.pointer, self.editor.is_some());
         let mut changed = false;
         if let Some(editor) = &mut self.editor {
@@ -53,6 +54,8 @@ impl App {
                 {
                     trace.input(time, InputKind::Motion, point, changed);
                 }
+            } else {
+                changed = pointer_changed && editor.waiting_for_selection();
             }
         }
         if changed || controls_changed {
@@ -97,7 +100,6 @@ impl App {
             let time = ui.trace.as_ref().map(|_| InputTime::now());
             let view = ui.view(editor);
             let point = view.image(self.pointer);
-            let had_selection = editor.rect.is_some();
             let mut automatic = None;
 
             let kind = if state == ElementState::Pressed {
@@ -125,7 +127,7 @@ impl App {
 
             if let Some(action) = automatic {
                 self.after_selection(el, action)?;
-            } else if had_selection || editor.rect.is_some() {
+            } else {
                 self.redraw();
             }
         }

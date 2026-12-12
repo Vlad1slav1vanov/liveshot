@@ -81,16 +81,28 @@ impl Toolbar {
                 above
             };
             let inside = r.bottom() - height - gap;
-            let y = if outside >= 0. { outside } else { inside };
+            let fallback = (x, inside);
+            let side = match editor.mode {
+                #[cfg(any(windows, target_os = "macos"))]
+                CaptureMode::Gif if r.right() + gap + width <= w => {
+                    (r.right() + gap, r.bottom() - height)
+                }
+                #[cfg(any(windows, target_os = "macos"))]
+                CaptureMode::Gif if r.left() >= width + gap => {
+                    (r.left() - width - gap, r.bottom() - height)
+                }
+                _ => fallback,
+            };
             // The dimension badge may be the only obstacle just above a narrow crop.
             let over_badge = if above >= 0. {
-                (above - 36. * scale).max(0.)
+                (x, (above - 36. * scale).max(0.))
             } else {
-                y
+                side
             };
-            [(x, y), (x, over_badge), (x, inside), (x, r.top() + gap)]
+            let preferred = if outside >= 0. { (x, outside) } else { side };
+            [preferred, over_badge, side, fallback, (x, r.top() + gap)]
         } else {
-            [((w - width) * 0.5, 24. * scale); 4]
+            [((w - width) * 0.5, 24. * scale); 5]
         };
         let output = place(window, (width, height), &candidates, obstacles, 2. * scale)
             .or_else(|| place(window, (width, height), &candidates, &[], 0.));

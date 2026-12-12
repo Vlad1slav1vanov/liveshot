@@ -4,24 +4,38 @@ use tiny_skia::Pixmap;
 use x11rb::{
     connection::Connection,
     image::{BitsPerPixel, Image, ImageOrder},
-    protocol::{randr::ConnectionExt as _, xproto::ConnectionExt as _},
+    protocol::{
+        randr::ConnectionExt as _,
+        xproto::{ConnectionExt as _, QueryPointerReply, Screen},
+    },
 };
 
-pub fn capture() -> Result<Capture> {
-    let (conn, screen_index) = x11rb::connect(None)?;
+fn screen_at_pointer(
+    conn: &impl Connection,
+    screen_index: usize,
+) -> Result<(&Screen, QueryPointerReply)> {
     let screens = &conn.setup().roots;
-    let mut target = None;
     for screen in screens[screen_index..]
         .iter()
         .chain(&screens[..screen_index])
     {
         let pointer = conn.query_pointer(screen.root)?.reply()?;
         if pointer.same_screen {
-            target = Some((screen, pointer));
-            break;
+            return Ok((screen, pointer));
         }
     }
-    let (screen, pointer) = target.context("Pointer display is unavailable")?;
+    anyhow::bail!("Pointer display is unavailable")
+}
+
+pub(crate) fn physical_cursor() -> Result<(i32, i32)> {
+    let (conn, screen_index) = x11rb::connect(None)?;
+    let (_, pointer) = screen_at_pointer(&conn, screen_index)?;
+    Ok((i32::from(pointer.root_x), i32::from(pointer.root_y)))
+}
+
+pub fn capture() -> Result<Capture> {
+    let (conn, screen_index) = x11rb::connect(None)?;
+    let (screen, pointer) = screen_at_pointer(&conn, screen_index)?;
     let outputs = conn.randr_get_monitors(screen.root, true)?.reply()?;
 
     let contains = |x: i16, y: i16, w: u16, h: u16| {

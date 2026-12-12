@@ -91,6 +91,76 @@ fn retina_snaps_native_windows_outward_but_keeps_the_odd_source_rectangle() {
 }
 
 #[test]
+fn gif_stop_stays_available_without_a_shortcut_or_space_outside_the_frame() {
+    let display = screen(1, -1920, 1920, 1080, 2.);
+    let mut placement = Placement::new(1, IntRect::from_xywh(0, 0, 1920, 1080));
+    placement.check(Some(display)).unwrap();
+    let mut gif = Status {
+        is_gif: true,
+        audio: None,
+        ..status(Stage::Starting)
+    };
+    for stage in [Stage::Starting, Stage::Capturing] {
+        gif.stage = stage;
+        let panel = layout(&placement, &[display], &gif, false);
+        assert_eq!(panel.len(), 2);
+        assert_eq!(panel[0].part, Part::Label);
+        assert_eq!(panel[1].part, Part::Button);
+        assert_eq!(panel[1].rect.width(), panel[1].rect.height());
+        assert!(panel.iter().all(|z| display.bounds.contains(&z.rect)));
+        assert_eq!(control_hint(stage, None), "Стоп");
+        assert_eq!(control_hint(stage, Some("⇧⌘G")), "Стоп · ⇧⌘G");
+    }
+    let zones = layout(&placement, &[display], &gif, true);
+    assert_eq!(zones.len(), 6);
+    assert!(
+        zones[2..]
+            .iter()
+            .all(|z| z.part == Part::Border && display.bounds.contains(&z.rect))
+    );
+    assert_eq!(zones[2].rect.top(), display.bounds.top());
+    assert_eq!(zones[3].rect.bottom(), display.bounds.bottom());
+    assert_eq!(placement.area(), Some(display.bounds));
+    gif.stage.stop(false);
+    assert!(
+        layout(&placement, &[display], &gif, true)
+            .iter()
+            .all(|z| z.part == Part::Label)
+    );
+}
+
+#[test]
+fn gif_panel_prefers_free_space_below_then_above_then_beside_the_frame() {
+    let display = screen(1, -1920, 1920, 1080, 1.5);
+    let gif = Status {
+        is_gif: true,
+        audio: None,
+        ..status(Stage::Capturing)
+    };
+    let panel = |x, y, w, h| {
+        let mut p = Placement::new(1, IntRect::from_xywh(x, y, w, h));
+        p.check(Some(display)).unwrap();
+        let zones = layout(&p, &[display], &gif, false);
+        let area = p.area().unwrap();
+        assert!(zones.iter().all(|z| z.rect.intersect(&area).is_none()));
+        assert_eq!((area.width(), area.height()), (w, h));
+        (area, zones[1].rect)
+    };
+    let (a, stop) = panel(600, 210, 601, 401);
+    // At this negative origin the odd right edge snaps one pixel outward
+    // on macOS, where native windows align to whole points.
+    #[cfg(target_os = "macos")]
+    assert_eq!(stop.right(), a.right() + 1);
+    #[cfg(windows)]
+    assert_eq!(stop.right(), a.right());
+    assert!(stop.top() > a.bottom());
+    let (a, stop) = panel(600, 680, 600, 400);
+    assert!(stop.bottom() < a.top());
+    let (a, stop) = panel(0, 0, 600, 1080);
+    assert!(stop.left() > a.right());
+}
+
+#[test]
 fn large_areas_use_another_monitor_or_menu_only() {
     let a = screen(1, -1920, 1920, 1080, 1.5);
     let b = screen(2, 0, 1440, 900, 1.);

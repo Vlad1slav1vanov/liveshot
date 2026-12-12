@@ -1,7 +1,6 @@
 use crate::{
     capture::{Capture, Display},
     recording::macos::DisplayStream,
-    settings::AudioSources,
 };
 use anyhow::{Context, Result, ensure};
 use tiny_skia::{IntRect, IntSize};
@@ -38,15 +37,7 @@ impl Region {
         self,
         show_cursor: bool,
     ) -> Result<impl FnMut(&mut Vec<u8>) -> Result<bool>> {
-        let mut stream = DisplayStream::open(
-            self.display,
-            Some(self.display_size),
-            show_cursor,
-            AudioSources {
-                microphone: false,
-                system: false,
-            },
-        )?;
+        let mut stream = DisplayStream::open_gif(self.display, self.display_size, show_cursor)?;
         Ok(move |rgba: &mut Vec<u8>| {
             stream.poll(
                 |bgra, stride| {

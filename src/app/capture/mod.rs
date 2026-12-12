@@ -250,6 +250,7 @@ impl App {
                 let timing = started.map(|started| (started, ticks()));
                 let _ = proxy.send_event(Event::EditorFonts(window, fonts, timing));
             });
+        self.pointer = ui.pointer.unwrap_or_default();
         self.editor = Some(editor);
         self.ui = Some(ui);
         self.redraw();

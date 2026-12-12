@@ -46,7 +46,7 @@ impl Button {
     pub fn primary(self) -> bool {
         match self.target.action {
             #[cfg(any(windows, target_os = "macos"))]
-            Action::Copy | Action::RecordVideo | Action::StartRecording => true,
+            Action::Copy | Action::RecordVideo => true,
             #[cfg(target_os = "linux")]
             Action::Save => true,
             _ => false,

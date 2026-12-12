@@ -226,6 +226,12 @@ impl Preview {
         targets.clear();
         targets.extend(layout.targets());
         layout.update_controls(controls, targets, pointer, now, fonts, &self.stop_keys);
+        if editor.waiting_for_selection()
+            && layout.tooltip.is_none()
+            && let Some(point) = pointer
+        {
+            layout.tooltip = Tooltip::selection_hint(point, &layout, fonts);
+        }
         self.icons.update(&layout.toolbar, layout.dark);
         let base = if editor.mode == CaptureMode::Snapshot {
             self.background.image(editor)

@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn selected_tool_has_an_accent_background_without_a_side_marker() {
+    let mut editor = editor();
+    editor.press(Point::new(100., 90.), 6.);
+    editor.release(Point::new(420., 300.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    preview
+        .render(&mut canvas, &mut Fonts::default(), &editor, "", 1.)
+        .unwrap();
+    let bounds = preview
+        .buttons()
+        .find(|button| button.target.action == Action::Edit(EditAction::Tool(Tool::Pen)))
+        .unwrap()
+        .target
+        .bounds;
+    let pixel = canvas
+        .pixel((bounds.left() + 3.) as u32, (bounds.top() + 12.) as u32)
+        .unwrap();
+    assert_eq!((pixel.red(), pixel.green(), pixel.blue()), (43, 74, 114));
+}
+
+#[test]
 fn keyboard_popovers_trap_focus_and_expose_each_width_and_hex() {
     use crate::window::{KeyOutcome, PaletteAction, controls::editor_key};
     use winit::keyboard::NamedKey;
@@ -121,13 +144,28 @@ fn focus_hover_tooltip_and_surface_restoration_match_full_paint() {
             .unwrap()
     };
     let (pen_target, text_target) = (target(pen), target(text));
-    controls.keyboard_focus(Some(pen));
+    assert_eq!(
+        editor_key(&targets, &mut controls, NamedKey::Tab, false, false),
+        crate::window::KeyOutcome::Redraw
+    );
+    assert_eq!(
+        controls.focus,
+        Some(Action::Edit(EditAction::Tool(Tool::Select)))
+    );
+    for _ in 0..3 {
+        editor_key(&targets, &mut controls, NamedKey::ArrowDown, false, false);
+    }
+    assert_eq!(controls.focus, Some(pen));
     assert!(!render(&mut preview, &mut targets, &mut controls, None, 1).full);
     assert_eq!(
         editor_key(&targets, &mut controls, NamedKey::ArrowDown, false, false),
         crate::window::KeyOutcome::Redraw
     );
     assert_eq!(controls.focus, Some(text));
+    assert_eq!(
+        editor_key(&targets, &mut controls, NamedKey::Space, false, false),
+        crate::window::KeyOutcome::Action(text)
+    );
     assert_eq!(
         editor_key(&targets, &mut controls, NamedKey::Space, false, true),
         crate::window::KeyOutcome::Consumed

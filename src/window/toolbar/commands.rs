@@ -48,12 +48,12 @@ pub(super) fn commands(editor: &Editor, _compact: bool) -> Vec<Item> {
         }
         #[cfg(any(windows, target_os = "macos"))]
         CaptureMode::Gif => {
-            items.push(Item::output(
-                Action::StartRecording,
-                "Начать запись GIF",
-                180.,
-            ));
-            items.push(Item::output(Action::Close, "Отмена", 92.));
+            items.extend([Action::StartRecording, Action::Close].map(|action| Item {
+                action,
+                label: "",
+                width: 40.,
+                group: Group::GifSetup,
+            }));
         }
         #[cfg(any(windows, target_os = "macos"))]
         CaptureMode::Video => {

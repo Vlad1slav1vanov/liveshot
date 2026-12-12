@@ -1,6 +1,69 @@
 use super::*;
 
 #[test]
+fn selection_hint_moves_and_clears_without_leaving_pixels() {
+    let mut editor = editor();
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(860, 480).unwrap();
+    let mut fonts = Fonts::default();
+    let first = Point::new(400., 170.);
+    let edge = Point::new(859., 479.);
+    let mut render = |preview: &mut Preview, editor: &Editor, pointer| {
+        let render = |preview: &mut Preview, canvas: &mut Pixmap, fonts: &mut Fonts| {
+            preview
+                .render_with_controls(
+                    canvas,
+                    fonts,
+                    editor,
+                    &mut Vec::new(),
+                    FrameOptions {
+                        notice: "",
+                        scale: 1.5,
+                        controls: &mut Interaction::default(),
+                        pointer: Some(pointer),
+                        now: Instant::now(),
+                    },
+                )
+                .unwrap()
+        };
+        let damage = render(preview, &mut canvas, &mut fonts);
+        let mut full = Pixmap::new(860, 480).unwrap();
+        render(&mut Preview::default(), &mut full, &mut fonts);
+        assert_same_pixels(&canvas, &full);
+        damage
+    };
+
+    assert!(render(&mut preview, &editor, first).full);
+    let hint = preview.layout.as_ref().unwrap().tooltip.as_ref().unwrap();
+    assert_eq!(hint.text, "Выберите область");
+    assert!(hint.bounds.top() > first.y);
+
+    let near_panel = Point::new(400., 18.);
+    assert!(!render(&mut preview, &editor, near_panel).full);
+    let layout = preview.layout.as_ref().unwrap();
+    let hint = layout.tooltip.as_ref().unwrap();
+    assert!(
+        layout
+            .occupied()
+            .iter()
+            .all(|r| r.intersect(&hint.bounds).is_none())
+    );
+
+    assert!(!render(&mut preview, &editor, edge).full);
+    let hint = preview.layout.as_ref().unwrap().tooltip.as_ref().unwrap();
+    assert!(hint.bounds.bottom() < edge.y);
+    assert!(hint.bounds.right() <= 860.);
+
+    editor.press(edge, 6.);
+    assert!(!render(&mut preview, &editor, edge).full);
+    assert!(preview.layout.as_ref().unwrap().tooltip.is_none());
+
+    editor.release(edge);
+    assert!(!render(&mut preview, &editor, edge).full);
+    assert!(preview.layout.as_ref().unwrap().tooltip.is_some());
+}
+
+#[test]
 fn loaded_size_glyphs_replace_the_initial_badge_without_reshaping_while_dragging() {
     let mut editor = sample_editor(860, 480);
     let mut preview = Preview {

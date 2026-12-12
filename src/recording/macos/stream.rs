@@ -1,4 +1,5 @@
 use super::check;
+use crate::recording::Format;
 use crate::settings::AudioSources;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -18,6 +19,7 @@ unsafe extern "C" {
         system: bool,
         mic: bool,
         cursor: bool,
+        require_exclusion: bool,
         out: &mut *mut c_void,
         width: &mut u32,
         height: &mut u32,
@@ -43,11 +45,29 @@ pub(in crate::recording) struct DisplayStream {
 }
 
 impl DisplayStream {
+    pub(in crate::recording) fn open_gif(
+        display: u32,
+        expected_size: IntSize,
+        show_cursor: bool,
+    ) -> Result<Self> {
+        Self::open(
+            display,
+            Some(expected_size),
+            show_cursor,
+            AudioSources {
+                microphone: false,
+                system: false,
+            },
+            Format::Gif,
+        )
+    }
+
     pub(in crate::recording) fn open(
         display: u32,
         expected_size: Option<IntSize>,
         show_cursor: bool,
         audio: AudioSources,
+        format: Format,
     ) -> Result<Self> {
         let (mut width, mut height, mut handle) = (0, 0, ptr::null_mut());
         check(unsafe {
@@ -56,6 +76,7 @@ impl DisplayStream {
                 audio.system,
                 audio.microphone,
                 show_cursor,
+                format == Format::Gif,
                 &mut handle,
                 &mut width,
                 &mut height,

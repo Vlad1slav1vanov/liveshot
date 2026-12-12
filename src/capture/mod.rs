@@ -11,12 +11,22 @@ mod macos;
 pub(crate) fn mac_display_at_cursor() -> Result<u32> {
     macos::display_at_cursor()
 }
+#[cfg(target_os = "macos")]
+pub(crate) fn mac_cursor_on_display(
+    id: u32,
+    width: u32,
+    height: u32,
+) -> Option<crate::model::Point> {
+    macos::cursor_on_display(id, width, height)
+}
 #[cfg(target_os = "linux")]
 pub mod wayland;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "linux")]
 mod x11;
+#[cfg(target_os = "linux")]
+pub(crate) use x11::physical_cursor as x11_cursor;
 
 #[cfg(windows)]
 pub(crate) use windows::{PickerDesktop, capture_picker_desktop, physical_cursor};

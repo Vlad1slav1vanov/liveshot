@@ -148,6 +148,15 @@ pub(super) fn draw(
                 canvas.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
             }
         }
+        if status.is_gif && !countdown {
+            let size = 12. * scale;
+            fill(
+                canvas,
+                Rect::from_xywh((left + w - size) / 2., (height - size) / 2., size, size),
+                white,
+            );
+            return;
+        }
         let label = if countdown {
             "Отмена"
         } else {
@@ -229,13 +238,7 @@ pub(super) fn draw(
             left += cell;
         }
     }
-    let details = if let Some(key) = hint {
-        Some(if countdown {
-            format!("Отмена · Esc / {key}")
-        } else {
-            format!("Стоп · {key}")
-        })
-    } else if !countdown {
+    let details = if !countdown && hint.is_none() {
         status.audio.map(|audio| {
             let enabled = |value| if value { "вкл." } else { "выкл." };
             format!(
@@ -247,13 +250,13 @@ pub(super) fn draw(
     } else {
         None
     };
-    if let Some(line) = details {
+    if let Some(line) = hint.or(details.as_deref()) {
         let size = (13. * scale)
-            .min((width - 18. * scale) * 13. * scale / fonts.width(&line, 13. * scale).max(1.));
+            .min((width - 18. * scale) * 13. * scale / fonts.width(line, 13. * scale).max(1.));
         fonts.draw(
             &mut canvas.as_mut(),
             Point::new(12. * scale, top + 20. * scale),
-            &line,
+            line,
             size,
             muted,
         );

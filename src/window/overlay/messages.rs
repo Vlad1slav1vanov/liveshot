@@ -80,6 +80,33 @@ pub(super) struct Tooltip {
 }
 
 impl Tooltip {
+    pub(super) fn selection_hint(point: Point, layout: &Layout, fonts: &mut Fonts) -> Option<Self> {
+        let text = "Выберите область";
+        let scale = layout.scale;
+        let window = layout.window.to_rect();
+        let width = (fonts.width(text, 13. * scale).ceil() + 16. * scale).min(window.width());
+        let height = (25. * scale).min(window.height());
+        let gap = 16. * scale;
+        let mut avoid = layout.occupied();
+        avoid.push(Rect::from_xywh(
+            point.x - gap / 2.,
+            point.y - gap / 2.,
+            gap,
+            gap,
+        )?);
+        let bounds = place(
+            window,
+            (width, height),
+            &[(point.x, point.y + gap), (point.x, point.y - gap - height)],
+            &avoid,
+            3. * scale,
+        )?;
+        Some(Self {
+            bounds,
+            text: text.to_owned(),
+        })
+    }
+
     pub(super) fn new(
         target: Target,
         window: IntRect,
@@ -106,7 +133,7 @@ impl Tooltip {
             #[cfg(any(windows, target_os = "macos"))]
             Action::RecordVideo => "Начать запись видео",
             #[cfg(any(windows, target_os = "macos"))]
-            Action::StartRecording => "Начать запись GIF",
+            Action::StartRecording => "Начать запись",
             #[cfg(any(windows, target_os = "macos"))]
             Action::Command(crate::model::Command::ToggleAudio(
                 crate::model::AudioInput::Microphone,
@@ -128,6 +155,7 @@ impl Tooltip {
             }
             Action::Save if cfg!(target_os = "macos") => "Сохранить · ⌘S",
             Action::Save => "Сохранить · Ctrl+S",
+            Action::Close if target.group == Some(Group::GifSetup) => "Отмена · Esc",
             Action::Close => "Закрыть · Esc",
             _ => return None,
         };

@@ -152,6 +152,10 @@ impl Editor {
         self.can_start(CaptureMode::Snapshot)
     }
 
+    pub(crate) fn waiting_for_selection(&self) -> bool {
+        self.rect.is_none() && self.gesture.is_none()
+    }
+
     pub fn can_start(&self, mode: CaptureMode) -> bool {
         self.mode == mode
             && self.selection_confirmed

@@ -108,22 +108,13 @@ pub(super) fn paint_toolbar_button(
         });
         patch.rounded_rect(bounds, 6. * scale, rgb(color));
     }
-    if button.selected {
-        let stripe = if button.target.group == Some(Group::Tools) {
-            Rect::from_xywh(
-                bounds.left() + 2. * scale,
-                bounds.top() + 9. * scale,
-                2. * scale,
-                bounds.height() - 18. * scale,
-            )
-        } else {
-            Rect::from_xywh(
-                bounds.left() + 10. * scale,
-                bounds.bottom() - 4. * scale,
-                bounds.width() - 20. * scale,
-                2. * scale,
-            )
-        };
+    if button.selected && button.target.group != Some(Group::Tools) {
+        let stripe = Rect::from_xywh(
+            bounds.left() + 10. * scale,
+            bounds.bottom() - 4. * scale,
+            bounds.width() - 20. * scale,
+            2. * scale,
+        );
         patch.fill(
             stripe,
             rgb(if dark { [139, 198, 255] } else { [27, 95, 199] }),
@@ -198,7 +189,19 @@ pub(super) fn paint_toolbar_button(
                 }
             }
             #[cfg(any(windows, target_os = "macos"))]
-            Action::RecordVideo | Action::StartRecording => {
+            Action::StartRecording => {
+                if let Some(dot) = Rect::from_xywh(
+                    center.x - 7. * scale,
+                    center.y - 7. * scale,
+                    14. * scale,
+                    14. * scale,
+                ) {
+                    let red = if enabled { [242, 82, 82] } else { foreground };
+                    patch.rounded_rect(dot, 7. * scale, rgb(red));
+                }
+            }
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::RecordVideo => {
                 if let Some(dot) = Rect::from_xywh(
                     bounds.left() + 12. * scale,
                     center.y - 5. * scale,

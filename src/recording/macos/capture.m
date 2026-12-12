@@ -138,8 +138,8 @@ int64_t ls_host_time(void) { return ticks(CMClockGetTime(CMClockGetHostTimeClock
 
 // Synchronous entry points are called only by the recording worker. The capture
 // queue retains at most one video frame, and the worker owns each drained batch.
-char *ls_capture_open(uint32_t displayID, bool system, bool mic, bool cursor, void **out, uint32_t *width,
-                      uint32_t *height) {
+char *ls_capture_open(uint32_t displayID, bool system, bool mic, bool cursor, bool requireExclusion,
+                      void **out, uint32_t *width, uint32_t *height) {
     @autoreleasepool {
         if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess())
             return message(@"Разрешите Liveshot запись экрана и системного звука в настройках "
@@ -171,6 +171,8 @@ char *ls_capture_open(uint32_t displayID, bool system, bool mic, bool cursor, vo
         for (SCRunningApplication *app in content.applications)
             if (app.processID == NSProcessInfo.processInfo.processIdentifier)
                 [excluded addObject:app];
+        if (requireExclusion && !excluded.count)
+            return message(@"Не удалось исключить окна Liveshot из записи GIF");
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
                                                     excludingApplications:excluded
                                                          exceptingWindows:@[]];

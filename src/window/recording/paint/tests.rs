@@ -71,9 +71,9 @@ fn sheet(dark: bool, output: &str) {
                     pressed: false,
                     focused: matches!(stage, Stage::Countdown(_)),
                     hint: tip.then_some(if gif {
-                        "Ctrl + Alt + G"
+                        "Стоп · Ctrl + Alt + G"
                     } else {
-                        "Ctrl + Alt + R"
+                        "Стоп · Ctrl + Alt + R"
                     }),
                 },
             );

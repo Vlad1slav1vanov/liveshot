@@ -3,7 +3,10 @@ use super::{
     audio::{Mixer, Packet},
     frame::{Frame, Rotation},
 };
-use crate::recording::macos::{DisplayStream, check};
+use crate::recording::{
+    Format,
+    macos::{DisplayStream, check},
+};
 use crate::settings::AudioSources;
 use anyhow::{Result, ensure};
 use std::{
@@ -49,7 +52,13 @@ pub(super) struct Source {
 
 impl Source {
     pub fn new(target: Target, audio: AudioSources, show_cursor: bool) -> Result<Self> {
-        let stream = DisplayStream::open(target.display, target.expected_size, show_cursor, audio)?;
+        let stream = DisplayStream::open(
+            target.display,
+            target.expected_size,
+            show_cursor,
+            audio,
+            Format::Mp4,
+        )?;
         let frame = Frame::new(stream.display_size, target.selection)?;
         Ok(Self { stream, frame })
     }
