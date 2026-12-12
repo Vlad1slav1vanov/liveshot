@@ -13,6 +13,8 @@ python3 -m unittest discover -s scripts
 python3 scripts/package.py
 ```
 
+On Windows, if the startup shortcut test reports a different saved path, check `TMP` and `TEMP`. The shell can expand a short path such as `RUNNER~1` when saving a shortcut. Set both variables in the test session to the full path of a writable temporary directory and rerun the tests. CI uses `RUNNER_TEMP` for this step.
+
 Local packages keep their full Rust triple in `dist`. To cross-build an existing GNU configuration, supply a suitable linker and Rust target, then run `python3 scripts/package.py --target x86_64-pc-windows-gnu`. A Mac is needed to package and sign a Mac app.
 
 ## Verify the native release package
@@ -32,8 +34,9 @@ Review the normal dependency graph and embedded resources whenever dependencies 
 
 Each archive distributes the project license, Lucide and Feather notices, the third-party notices, the original option-ext source archive and Rust standard library notices. They live beside the EXE, under `Liveshot.app/Contents/Resources` or under `share/doc/liveshot`. Include all resources before signing on macOS.
 
-
 ## Rehearse without publishing
+
+The [0.1.0 rehearsal report](release-verification.md) records the tested revision, archive hashes, desktop checks and remaining device tests in Russian.
 
 Use **Check Liveshot** on a pull request, a push to main or a manual run. These runs have read access and never create tags or releases. All five jobs check their own package. Look at each `package-<triple>` artifact for its archive and JSON report, including Linux shared libraries and the highest required glibc symbol version. Check the commit against the run’s checkout SHA. The merge commit tested for a pull request may differ from its branch tip.
 

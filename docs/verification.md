@@ -1,5 +1,7 @@
 # Испытания Liveshot 0.1.0
 
+[Пробная сборка пяти архивов](release-verification.md) охватывает проверки GitHub Actions, контрольные суммы и запуск скачанных приложений.
+
 ## Интерфейс и эффекты записи, 12 декабря 2026 г.
 
 Проверка [изменения OpenSpec](../openspec/changes/refine-interface-and-recording-effects/tasks.md) на Rust 1.100.1. Исходники и ресурсы в проверочных сборках совпали с рабочим деревом. Прошли `cargo fmt --all --check` и `cargo clippy --all-targets --locked -- -D warnings`. Для Linux и Windows Clippy запускался с соответствующим `--target`.
