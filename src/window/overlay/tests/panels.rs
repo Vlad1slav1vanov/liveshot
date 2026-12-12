@@ -13,7 +13,11 @@ fn palette_targets_follow_the_visible_picker_and_close_without_leaving_pixels() 
     compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25);
     editor.apply(EditAction::Color);
     compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25);
-    let palette = preview.layout.as_ref().unwrap().palette.as_ref().unwrap();
+    let layout = preview.layout.as_ref().unwrap();
+    let palette = layout
+        .palette
+        .as_ref()
+        .unwrap_or_else(|| panic!("no palette: {:?}", layout.occupied()));
     let hits: Vec<_> = palette.hits().collect();
     let action = Action::Palette(PaletteAction::Hex);
     let hex = hits
@@ -72,7 +76,7 @@ fn failed_automatic_action_leaves_a_readable_notice_and_a_reachable_retry() {
         assert!(
             layout
                 .toolbar
-                .panels
+                .surfaces()
                 .iter()
                 .flatten()
                 .all(|r| r.intersect(&bounds).is_none())
@@ -116,8 +120,9 @@ fn palette_and_size_badge_leave_output_actions_accessible() {
     editor.apply(EditAction::Color);
     let layout = sample_layout(&editor, 1.);
     let palette = layout.palette.as_ref().unwrap();
-    let output = layout.toolbar.panels[1].unwrap();
-    assert!(palette.bounds.intersect(&output).is_none());
+    for panel in layout.toolbar.surfaces().into_iter().flatten() {
+        assert!(palette.bounds.intersect(&panel).is_none());
+    }
     let targets: Vec<_> = layout.targets().collect();
     let save = targets.iter().find(|t| t.action == Action::Save).unwrap();
     assert_eq!(hit(&targets, center(save.bounds)), Some(Action::Save));
@@ -139,7 +144,7 @@ fn palette_and_size_badge_leave_output_actions_accessible() {
     assert_eq!(badge.text, "100 × 500");
     let tooltip = layout.tooltip.unwrap().bounds;
     assert!(badge.bounds.intersect(&tooltip).is_none());
-    for r in layout.toolbar.panels.into_iter().flatten() {
+    for r in layout.toolbar.surfaces().into_iter().flatten() {
         assert!(badge.bounds.intersect(&r).is_none());
         assert!(tooltip.intersect(&r).is_none());
     }
@@ -160,25 +165,43 @@ fn compact_layout_keeps_buttons_and_resize_handles_usable_at_every_corner() {
             let mut editor = sample_editor(w, h);
             editor.press(Point::new(x * scale, y * scale), 6. * scale);
             editor.release(Point::new((x + width) * scale, (y + height) * scale));
+            let mut initial_row = None;
             for action in [
                 EditAction::Tool(Tool::Select),
                 EditAction::Color,
                 EditAction::Width,
+                #[cfg(any(windows, target_os = "macos"))]
+                EditAction::Mode(CaptureMode::Gif),
+                #[cfg(any(windows, target_os = "macos"))]
+                EditAction::Mode(CaptureMode::Video),
             ] {
                 editor.apply(action);
                 let layout = sample_layout(&editor, scale);
                 let targets: Vec<_> = layout.targets().collect();
-                let mut boxes: Vec<_> = layout
-                    .toolbar
-                    .panels
-                    .into_iter()
-                    .map(Option::unwrap)
-                    .collect();
+                let row = layout.toolbar.panels[1].expect("missing action row");
+                assert_eq!(*initial_row.get_or_insert(row), row);
+                assert_eq!(
+                    layout.toolbar.panels[0].is_some(),
+                    editor.mode == CaptureMode::Snapshot
+                );
+                assert_eq!(
+                    layout.toolbar.menu.is_some(),
+                    cfg!(any(windows, target_os = "macos"))
+                );
+                let mut boxes: Vec<_> = layout.toolbar.surfaces().into_iter().flatten().collect();
                 if action == EditAction::Color {
-                    boxes.push(layout.palette.as_ref().unwrap().bounds);
+                    boxes.push(
+                        layout
+                            .palette
+                            .as_ref()
+                            .unwrap_or_else(|| {
+                                panic!("no palette: {scale}, ({x},{y}) {:?}", layout.occupied())
+                            })
+                            .bounds,
+                    );
                 }
                 if action == EditAction::Width {
-                    boxes.push(layout.toolbar.popup.unwrap());
+                    assert!(layout.toolbar.popup.is_some());
                 }
                 boxes.push(layout.size.as_ref().unwrap().bounds);
                 for (i, r) in boxes.iter().enumerate() {
@@ -241,5 +264,52 @@ fn tooltip_and_color_control_remain_accessible_at_each_corner() {
         );
         let target = targets.iter().find(|t| t.action == action).unwrap();
         assert_eq!(hit(&targets, center(target.bounds)), Some(action));
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn compact_toolbar_is_available_for_centered_selections() {
+    let mut editor = sample_editor(640, 360);
+    editor.press(Point::new(1., 1.), 6.);
+    editor.release(Point::new(639., 359.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    editor.press(Point::new(300., 160.), 6.);
+    editor.release(Point::new(310., 180.));
+    for x in (20..300).step_by(20) {
+        for y in (10..170).step_by(10) {
+            editor.rect = IntRect::from_ltrb(x, y, 640 - x, 360 - y);
+            let mut row = None;
+            for mode in [CaptureMode::Snapshot, CaptureMode::Gif, CaptureMode::Video] {
+                editor.apply(EditAction::Mode(mode));
+                let layout = sample_layout(&editor, 1.);
+                let bar = &layout.toolbar;
+                assert_eq!(
+                    *row.get_or_insert(bar.panels[1].unwrap()),
+                    bar.panels[1].unwrap()
+                );
+                assert!(bar.menu.is_some(), "{mode:?} at {x},{y}");
+                assert_eq!(
+                    bar.panels[0].is_some(),
+                    mode == CaptureMode::Snapshot,
+                    "{mode:?} at {x},{y}"
+                );
+                assert_eq!(
+                    bar.warning.is_some(),
+                    mode != CaptureMode::Snapshot,
+                    "{mode:?} at {x},{y}"
+                );
+                for panel in bar.surfaces().into_iter().flatten() {
+                    assert!(
+                        layout
+                            .handles
+                            .iter()
+                            .flatten()
+                            .all(|r| r.intersect(&panel).is_none()),
+                        "at {x},{y} {mode:?} {panel:?}"
+                    );
+                }
+            }
+        }
     }
 }

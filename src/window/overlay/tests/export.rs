@@ -73,6 +73,12 @@ fn toolbar_and_tooltip_inside_selection_do_not_change_exported_pixels() {
     let panel = layout.toolbar.panels[1].unwrap();
     let tooltip = layout.tooltip.as_ref().unwrap().bounds;
     assert_eq!(panel.intersect(&selection), Some(panel));
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let menu = layout.toolbar.menu.unwrap();
+        assert_eq!(menu.intersect(&selection), Some(menu));
+        assert!(menu.intersect(&tooltip).is_none());
+    }
     assert_eq!(tooltip.intersect(&selection), Some(tooltip));
 
     let actual = editor.export(&mut fonts).unwrap();

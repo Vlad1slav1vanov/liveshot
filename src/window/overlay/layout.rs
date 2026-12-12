@@ -58,7 +58,7 @@ impl Layout {
             scale,
             &occupied,
         );
-        occupied.extend(toolbar.panels.into_iter().flatten());
+        occupied.extend(toolbar.surfaces().into_iter().flatten());
         let palette = editor.palette.as_ref().and_then(|palette| {
             let color = toolbar
                 .buttons()
@@ -109,9 +109,8 @@ impl Layout {
     pub(super) fn occupied(&self) -> Vec<Rect> {
         self.handles
             .into_iter()
-            .chain(self.toolbar.panels)
+            .chain(self.toolbar.surfaces())
             .chain([
-                self.toolbar.popup,
                 self.palette.as_ref().map(|p| p.bounds),
                 self.size.as_ref().map(|s| s.bounds),
                 self.text.as_ref().map(|f| f.bounds),

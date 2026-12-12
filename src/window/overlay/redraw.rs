@@ -61,14 +61,13 @@ impl Layout {
         }
         for (old, new) in previous
             .toolbar
-            .panels
+            .surfaces()
             .into_iter()
-            .chain([previous.toolbar.popup])
-            .zip(self.toolbar.panels.into_iter().chain([self.toolbar.popup]))
+            .zip(self.toolbar.surfaces())
         {
             if old != new || previous.toolbar.hint != self.toolbar.hint {
-                damage.add(old.and_then(|r| clip(panel_bounds(r, self.scale))));
-                damage.add(new.and_then(|r| clip(panel_bounds(r, self.scale))));
+                damage.add(old.and_then(|r| clip(panel_bounds(r, previous.toolbar.scale))));
+                damage.add(new.and_then(|r| clip(panel_bounds(r, self.toolbar.scale))));
             }
         }
         for (&old, &new) in previous.toolbar.slots.iter().zip(&self.toolbar.slots) {

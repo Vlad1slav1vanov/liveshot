@@ -33,26 +33,27 @@ impl PaletteLayout {
         let scale = scale
             .min(window.width() as f32 / 245.)
             .min(window.height() as f32 / 242.);
-        let width = (232. * scale).round();
         let gap = 14. * scale;
-        // Prefer a broad gradient. On a short display keep the preset buttons
-        // and HEX field intact, then collapse the gradient into the first row.
-        let (bounds, compact) = [false, true].into_iter().find_map(|compact| {
-            let height = (if compact { 132. } else { 224. } * scale).round();
-            super::place(
-                window.to_rect(),
-                (width, height),
-                &[
-                    (anchor.right() + gap, anchor.top()),
-                    (anchor.left() - width - gap, anchor.top()),
-                    (anchor.right() + gap, anchor.bottom() - height),
-                    (anchor.left() - width - gap, anchor.bottom() - height),
-                ],
-                occupied,
-                3. * scale,
-            )
-            .map(|bounds| (bounds, compact))
-        })?;
+        // A narrow strip beside the mode menu can fit two rows of three presets.
+        let (bounds, width, height) = [(232., 224.), (232., 132.), (176., 120.)]
+            .into_iter()
+            .find_map(|(w, h)| {
+                let width = (w * scale).round();
+                let height = (h * scale).round();
+                super::place(
+                    window.to_rect(),
+                    (width, height),
+                    &[
+                        (anchor.right() + gap, anchor.top()),
+                        (anchor.left() - width - gap, anchor.top()),
+                        (anchor.right() + gap, anchor.bottom() - height),
+                        (anchor.left() - width - gap, anchor.bottom() - height),
+                    ],
+                    occupied,
+                    3. * scale,
+                )
+                .map(|bounds| (bounds, w, h))
+            })?;
         let (x, y) = (bounds.left(), bounds.top());
         let part = |left: f32, top: f32, width: f32, height: f32| {
             Rect::from_xywh(
@@ -62,7 +63,10 @@ impl PaletteLayout {
                 (height * scale).round(),
             )
         };
-        let (shades, hues, presets_top) = if compact {
+        let narrow = width == 176.;
+        let (shades, hues, presets_top) = if narrow {
+            (part(116., 8., 52., 32.)?, part(116., 44., 52., 32.)?, 8.)
+        } else if height == 132. {
             (part(10., 10., 132., 32.)?, part(150., 10., 72., 32.)?, 50.)
         } else {
             (
@@ -71,12 +75,24 @@ impl PaletteLayout {
                 141.,
             )
         };
-        let field = part(10., presets_top + 40., 212., 32.)?;
+        let field = if narrow {
+            part(8., 80., 160., 32.)?
+        } else {
+            part(10., presets_top + 40., 212., 32.)?
+        };
         Some(Self {
             bounds,
             shades,
             hues,
-            presets: std::array::from_fn(|i| part(10. + i as f32 * 36., presets_top, 32., 32.)),
+            presets: std::array::from_fn(|i| {
+                let (columns, pad) = if narrow { (3, 8.) } else { (6, 10.) };
+                part(
+                    pad + (i % columns) as f32 * 36.,
+                    presets_top + (i / columns) as f32 * 36.,
+                    32.,
+                    32.,
+                )
+            }),
             hex: Field::new(
                 field,
                 &palette.hex,

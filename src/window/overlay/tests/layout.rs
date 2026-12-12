@@ -26,11 +26,11 @@ fn toolbar_hits_follow_the_toolbar_to_the_other_side_of_the_selection() {
     let mut preview = Preview::default();
     let mut canvas = Pixmap::new(860, 480).unwrap();
     let mut fonts = Fonts::default();
-    editor.press(Point::new(100., 100.), 6.);
-    editor.motion(Point::new(530., 320.));
+    editor.press(Point::new(100., 210.), 6.);
+    editor.motion(Point::new(530., 280.));
     compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
     assert_eq!(preview.buttons().count(), 0);
-    editor.release(Point::new(530., 320.));
+    editor.release(Point::new(530., 280.));
     compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
     let before = preview
         .buttons()
@@ -49,7 +49,7 @@ fn toolbar_hits_follow_the_toolbar_to_the_other_side_of_the_selection() {
             .all(|pair| pair[0].target.bounds.bottom() < pair[1].target.bounds.top())
     );
 
-    editor.press(Point::new(530., 320.), 6.);
+    editor.press(Point::new(530., 280.), 6.);
     editor.motion(Point::new(530., 470.));
     assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.).full);
     assert!(
@@ -66,7 +66,7 @@ fn toolbar_hits_follow_the_toolbar_to_the_other_side_of_the_selection() {
         .target
         .bounds;
     let hits: Vec<_> = preview.buttons().map(|button| button.target).collect();
-    assert!(after.bottom() < 100. && before.top() > 320.);
+    assert!(after.bottom() < 210. && before.top() > 280.);
     assert_eq!(
         hit(&hits, Point::new(before.left() + 1., before.top() + 1.)),
         None
@@ -120,14 +120,14 @@ fn panels_fit_near_the_corner_and_the_gap_blocks_the_canvas() {
 
 #[test]
 fn dragging_a_selection_keeps_panels_on_their_original_sides_while_space_remains() {
-    let mut editor = sample_editor(1120, 700);
-    editor.press(Point::new(700., 200.), 6.);
-    editor.release(Point::new(1100., 680.));
+    let mut editor = sample_editor(1120, 800);
+    editor.press(Point::new(700., 300.), 6.);
+    editor.release(Point::new(1100., 780.));
     editor.press(Point::new(900., 440.), 6.);
     for delta in [0., 30., 80., 100.] {
         editor.motion(Point::new(900. - delta, 440. - delta));
         let layout = sample_layout(&editor, 1.);
         assert!(layout.toolbar.panels[0].unwrap().right() < 700. - delta);
-        assert!(layout.toolbar.panels[1].unwrap().bottom() < 200. - delta);
+        assert!(layout.toolbar.panels[1].unwrap().bottom() < 300. - delta);
     }
 }

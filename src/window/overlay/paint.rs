@@ -57,31 +57,22 @@ impl Layout {
             text.paint(patch, fonts);
         }
 
-        for panel in self
-            .toolbar
-            .panels
-            .into_iter()
-            .chain([self.toolbar.popup])
-            .flatten()
-        {
-            paint_panel(patch, panel, self.toolbar.scale, self.dark);
+        let scale = self.toolbar.scale;
+        for panel in self.toolbar.surfaces().into_iter().flatten() {
+            paint_panel(patch, panel, scale, self.dark);
         }
-        if let (Some(hint), Some(panel)) = (self.toolbar.hint, self.toolbar.panels[1])
-            && let Some(bounds) = Rect::from_xywh(
-                panel.left(),
-                panel.top() + 3. * self.toolbar.scale,
-                panel.width(),
-                26. * self.toolbar.scale,
-            )
-        {
-            buttons::center_text(
-                patch,
-                fonts,
-                bounds,
-                hint,
-                13. * self.toolbar.scale,
-                ink(self.dark),
-            );
+        if let Some(hint) = self.toolbar.hint {
+            if let Some(warning) = self.toolbar.warning {
+                if patch.intersects(warning) {
+                    paint_warning(patch, fonts, warning, hint, scale, ink(self.dark));
+                }
+            } else if self.selection.is_none()
+                && let Some(row) = self.toolbar.panels[1]
+                && let Some(r) =
+                    Rect::from_xywh(row.left(), row.top() + 3. * scale, row.width(), 26. * scale)
+            {
+                buttons::center_text(patch, fonts, r, hint, 13. * scale, ink(self.dark));
+            }
         }
         for (&button, icon) in self.toolbar.slots.iter().zip(icons.images()) {
             if let Some(button) = button
@@ -105,5 +96,36 @@ impl Layout {
         {
             tooltip.paint(patch, fonts, self.scale);
         }
+    }
+}
+
+fn paint_warning(
+    patch: &mut Patch<'_>,
+    fonts: &mut Fonts,
+    bounds: Rect,
+    text: &str,
+    scale: f32,
+    ink: [u8; 3],
+) {
+    let size = 13. * scale;
+    if fonts.width(text, size) > bounds.width() - 16. * scale
+        && let Some((at, _)) = text
+            .match_indices(' ')
+            .min_by_key(|(i, _)| i.abs_diff(text.len() / 2))
+    {
+        let h = bounds.height() / 2.;
+        let (first, last) = text.split_at(at);
+        for (i, line) in [first, last.trim_start()].into_iter().enumerate() {
+            if let Some(r) = Rect::from_xywh(
+                bounds.left(),
+                bounds.top() + i as f32 * h,
+                bounds.width(),
+                h,
+            ) {
+                buttons::center_text(patch, fonts, r, line, 11. * scale, ink);
+            }
+        }
+    } else {
+        buttons::center_text(patch, fonts, bounds, text, size, ink);
     }
 }

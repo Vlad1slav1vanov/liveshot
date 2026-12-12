@@ -1,4 +1,4 @@
-use super::{Action, CaptureMode, Editor, Group};
+use super::{Action, CaptureMode, Group};
 #[cfg(any(windows, target_os = "macos"))]
 use super::{AudioInput, Command, EditAction};
 
@@ -11,7 +11,7 @@ pub(super) struct Item {
 }
 
 impl Item {
-    fn output(action: Action, label: &'static str, width: f32) -> Self {
+    const fn output(action: Action, label: &'static str, width: f32) -> Self {
         Self {
             action,
             label,
@@ -21,7 +21,7 @@ impl Item {
     }
 
     #[cfg(any(windows, target_os = "macos"))]
-    fn mode(mode: CaptureMode, label: &'static str, width: f32) -> Self {
+    const fn mode(mode: CaptureMode, label: &'static str, width: f32) -> Self {
         Self {
             action: Action::Edit(EditAction::Mode(mode)),
             label,
@@ -31,45 +31,95 @@ impl Item {
     }
 }
 
-pub(super) fn commands(editor: &Editor, _compact: bool) -> Vec<Item> {
-    let mut items = Vec::with_capacity(7);
+#[cfg(any(windows, target_os = "macos"))]
+const fn modes(widths: [f32; 3]) -> [Item; 3] {
+    [
+        Item::mode(CaptureMode::Snapshot, "Снимок", widths[0]),
+        Item::mode(CaptureMode::Gif, "GIF", widths[1]),
+        Item::mode(CaptureMode::Video, "Видео", widths[2]),
+    ]
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+const fn audio(compact: bool) -> [Item; 2] {
+    [
+        Item::output(
+            Action::Command(Command::ToggleAudio(AudioInput::Microphone)),
+            if compact { "" } else { "Микрофон" },
+            if compact { 40. } else { 122. },
+        ),
+        Item::output(
+            Action::Command(Command::ToggleAudio(AudioInput::System)),
+            if compact {
+                ""
+            } else {
+                "Системный звук"
+            },
+            if compact { 40. } else { 162. },
+        ),
+    ]
+}
+
+pub(super) struct Commands {
+    pub modes: &'static [Item],
+    pub audio: &'static [Item],
+    pub actions: &'static [Item],
+}
+
+pub(super) fn commands(mode: CaptureMode, _selected: bool, _compact: bool) -> Commands {
     #[cfg(any(windows, target_os = "macos"))]
-    items.extend([
-        Item::mode(CaptureMode::Snapshot, "Снимок", 86.),
-        Item::mode(CaptureMode::Gif, "GIF", 50.),
-        Item::mode(CaptureMode::Video, "Видео", 76.),
-    ]);
-    match editor.mode {
+    let modes = {
+        const SELECTED: [Item; 3] = modes([104., 96., 104.]);
+        const INITIAL: [Item; 3] = modes([86., 50., 76.]);
+        if _selected { &SELECTED } else { &INITIAL }
+    };
+    #[cfg(target_os = "linux")]
+    let modes = &[];
+
+    match mode {
         CaptureMode::Snapshot => {
-            #[cfg(any(windows, target_os = "macos"))]
-            items.push(Item::output(Action::Copy, "Копировать", 136.));
-            items.push(Item::output(Action::Save, "Сохранить", 128.));
-            items.push(Item::output(Action::Close, "", 36.));
+            const ACTIONS: &[Item] = &[
+                #[cfg(any(windows, target_os = "macos"))]
+                Item::output(Action::Copy, "Копировать", 136.),
+                Item::output(Action::Save, "Сохранить", 128.),
+                Item::output(Action::Close, "", 36.),
+            ];
+            Commands {
+                modes,
+                audio: &[],
+                actions: ACTIONS,
+            }
         }
         #[cfg(any(windows, target_os = "macos"))]
         CaptureMode::Gif => {
-            items.extend([Action::StartRecording, Action::Close].map(|action| Item {
-                action,
-                label: "",
-                width: 40.,
-                group: Group::GifSetup,
-            }));
+            const fn icon(action: Action) -> Item {
+                Item {
+                    action,
+                    label: "",
+                    width: 40.,
+                    group: Group::GifSetup,
+                }
+            }
+            const ACTIONS: &[Item] = &[icon(Action::StartRecording), icon(Action::Close)];
+            Commands {
+                modes,
+                audio: &[],
+                actions: ACTIONS,
+            }
         }
         #[cfg(any(windows, target_os = "macos"))]
         CaptureMode::Video => {
-            for (input, name, width) in [
-                (AudioInput::Microphone, "Микрофон", 122.),
-                (AudioInput::System, "Системный звук", 162.),
-            ] {
-                items.push(Item::output(
-                    Action::Command(Command::ToggleAudio(input)),
-                    if _compact { "" } else { name },
-                    if _compact { 40. } else { width },
-                ));
+            const AUDIO: [Item; 2] = audio(false);
+            const ICONS: [Item; 2] = audio(true);
+            const ACTIONS: &[Item] = &[
+                Item::output(Action::RecordVideo, "Начать запись", 152.),
+                Item::output(Action::Close, "Отмена", 90.),
+            ];
+            Commands {
+                modes,
+                audio: if _compact { &ICONS } else { &AUDIO },
+                actions: ACTIONS,
             }
-            items.push(Item::output(Action::RecordVideo, "Начать запись", 152.));
-            items.push(Item::output(Action::Close, "Отмена", 90.));
         }
     }
-    items
 }

@@ -56,7 +56,10 @@ impl Button {
 
 #[derive(Default, PartialEq)]
 pub(super) struct Toolbar {
+    // Drawing tools and the main row (mode selector or standalone actions).
     pub panels: [Option<Rect>; 2],
+    pub menu: Option<Rect>,
+    pub warning: Option<Rect>,
     pub slots: [Option<Button>; BUTTON_COUNT],
     pub popup: Option<Rect>,
     pub hint: Option<&'static str>,
@@ -119,14 +122,18 @@ impl Toolbar {
         }
     }
 
+    pub(super) fn surfaces(&self) -> [Option<Rect>; 5] {
+        let [tools, row] = self.panels;
+        [tools, row, self.menu, self.warning, self.popup]
+    }
+
     pub(super) fn buttons(&self) -> impl Iterator<Item = &Button> {
         self.slots.iter().flatten()
     }
 
     pub(super) fn targets(&self) -> impl Iterator<Item = Target> {
-        self.panels
+        self.surfaces()
             .into_iter()
-            .chain([self.popup])
             .flatten()
             .map(|rect| Target::pointer(rect, Action::PanelBackground))
             .chain(self.buttons().map(|button| button.target))

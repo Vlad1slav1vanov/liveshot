@@ -9,6 +9,24 @@ fn gif_actions_follow_the_selection_and_avoid_handles_and_dimensions() {
         editor.release(Point::new(right, bottom));
         let layout = sample_layout(&editor, 1.5);
         let panel = layout.toolbar.panels[1].unwrap();
+        let menu = layout.toolbar.menu.unwrap();
+        assert_eq!(layout.window.to_rect().intersect(&menu), Some(menu));
+        assert!(
+            layout
+                .handles
+                .iter()
+                .flatten()
+                .all(|r| r.intersect(&menu).is_none())
+        );
+        assert!(
+            layout
+                .size
+                .as_ref()
+                .unwrap()
+                .bounds
+                .intersect(&menu)
+                .is_none()
+        );
         assert_eq!(layout.window.to_rect().intersect(&panel), Some(panel));
         assert!(
             layout
@@ -20,8 +38,8 @@ fn gif_actions_follow_the_selection_and_avoid_handles_and_dimensions() {
         assert!(layout.size.unwrap().bounds.intersect(&panel).is_none());
         panel
     };
-    assert!(panel_for(120., 160., 780., 480.).top() > 480.);
-    assert!(panel_for(120., 160., 780., 696.).bottom() < 160.);
+    assert!(panel_for(120., 160., 780., 380.).top() > 380.);
+    assert!(panel_for(120., 320., 780., 696.).bottom() < 320.);
     assert!(panel_for(120., 4., 540., 696.).left() > 540.);
     assert!(panel_for(580., 4., 1100., 696.).right() < 580.);
     panel_for(0., 0., 1120., 700.);
@@ -101,6 +119,112 @@ fn gif_icons_accept_click_and_keyboard_with_localized_tooltips() {
     assert_eq!(layout.tooltip.as_ref().unwrap().text, "Отмена · Esc");
     key(&mut state, NamedKey::Tab, true);
     assert_eq!(state.focus, Some(Action::StartRecording));
+}
+
+#[test]
+fn video_menu_uses_visible_targets_and_drops_them_on_mode_change() {
+    use crate::model::{AudioInput, Command};
+    use crate::window::{
+        Press,
+        controls::{editor_key, target_at},
+    };
+    use winit::keyboard::NamedKey;
+
+    let mut editor = sample_editor(1120, 700);
+    editor.set_mode(CaptureMode::Video);
+    editor.press(Point::new(100., 70.), 6.);
+    editor.release(Point::new(780., 410.));
+    let layout = sample_layout(&editor, 1.);
+    let targets: Vec<_> = layout.targets().collect();
+    let menu = layout.toolbar.menu.unwrap();
+    let padding = Point::new(menu.left() + 1., menu.top() + 1.);
+    let mut state = Interaction::default();
+    assert_eq!(hit(&targets, padding), Some(Action::PanelBackground));
+    assert_eq!(state.press(target_at(&targets, padding)), Press::Control);
+    assert_eq!(state.release(hit(&targets, padding)), None);
+
+    let video = Action::Edit(EditAction::Mode(CaptureMode::Video));
+    let microphone = Action::Command(Command::ToggleAudio(AudioInput::Microphone));
+    let system = Action::Command(Command::ToggleAudio(AudioInput::System));
+    state.keyboard_focus(Some(video));
+    for (key, backwards, expected) in [
+        (NamedKey::Tab, false, microphone),
+        (NamedKey::ArrowRight, false, system),
+        (NamedKey::ArrowRight, false, Action::RecordVideo),
+        (NamedKey::ArrowRight, false, Action::Close),
+        (NamedKey::ArrowLeft, false, Action::RecordVideo),
+        (NamedKey::Tab, true, video),
+    ] {
+        editor_key(&targets, &mut state, key, backwards, false);
+        assert_eq!(state.focus, Some(expected));
+    }
+
+    let start = targets
+        .iter()
+        .find(|t| t.action == Action::RecordVideo)
+        .unwrap();
+    let point = center(start.bounds);
+    state.keyboard_focus(Some(start.action));
+    assert_eq!(state.press(target_at(&targets, point)), Press::Control);
+    assert_eq!(state.pressed, Some(start.action));
+    editor.apply(EditAction::Mode(CaptureMode::Gif));
+    let targets: Vec<_> = sample_layout(&editor, 1.).targets().collect();
+    state.reconcile(&targets);
+    assert_eq!((state.focus, state.pressed), (None, None));
+    assert_eq!(state.release(hit(&targets, point)), None);
+    for hidden in [microphone, system, Action::RecordVideo] {
+        assert!(!targets.iter().any(|target| target.action == hidden));
+    }
+}
+
+#[test]
+fn video_start_error_notice_leaves_audio_retry_and_cancel_reachable() {
+    use crate::model::{AudioInput, Command};
+    use crate::window::controls::target_at;
+
+    let mut editor = sample_editor(1120, 700);
+    editor.set_mode(CaptureMode::Video);
+    editor.press(Point::new(120., 260.), 6.);
+    editor.release(Point::new(780., 695.));
+    let row = sample_layout(&editor, 1.).toolbar.panels[1];
+    editor.audio.microphone = true;
+    editor.audio.system = false;
+    let mut preview = Preview::default();
+    let mut canvas = Pixmap::new(1120, 700).unwrap();
+    let message = "Не удалось начать запись. Микрофон недоступен.";
+    preview
+        .render(&mut canvas, &mut Fonts::default(), &editor, message, 1.)
+        .unwrap();
+    let layout = preview.layout.as_ref().unwrap();
+    assert_eq!(layout.toolbar.panels[1], row);
+    assert_eq!(
+        layout.notice.as_ref().unwrap().text.replace('\n', ""),
+        message
+    );
+    let targets: Vec<_> = layout.targets().collect();
+    let mut state = Interaction::default();
+    for (action, selected) in [
+        (
+            Action::Command(Command::ToggleAudio(AudioInput::Microphone)),
+            true,
+        ),
+        (
+            Action::Command(Command::ToggleAudio(AudioInput::System)),
+            false,
+        ),
+        (Action::RecordVideo, false),
+        (Action::Close, false),
+    ] {
+        let button = layout
+            .toolbar
+            .buttons()
+            .find(|b| b.target.action == action)
+            .unwrap();
+        assert_eq!(button.selected, selected);
+        let point = center(button.target.bounds);
+        state.press(target_at(&targets, point));
+        assert_eq!(state.release(hit(&targets, point)), Some(action));
+    }
 }
 
 #[test]
@@ -228,4 +352,47 @@ fn direct_and_local_entries_reuse_the_same_controls_and_hide_annotations_in_reco
         compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.);
         assert_eq!(canvas.pixel(300, 235), annotated);
     }
+}
+
+#[test]
+fn short_gif_menu_and_tall_video_menu_open_above_the_same_row() {
+    let mut editor = sample_editor(1120, 700);
+    // 130 px below the selection can fit the GIF controls alone, but not video.
+    editor.press(Point::new(120., 260.), 6.);
+    editor.release(Point::new(780., 570.));
+    let initial = sample_layout(&editor, 1.).toolbar.panels[1].unwrap();
+    assert!(initial.bottom() < 260.);
+    for mode in [CaptureMode::Gif, CaptureMode::Video, CaptureMode::Snapshot] {
+        editor.apply(EditAction::Mode(mode));
+        let layout = sample_layout(&editor, 1.);
+        assert_eq!(layout.toolbar.panels[1], Some(initial));
+        assert!(layout.toolbar.menu.unwrap().bottom() < initial.top());
+    }
+    editor.press(Point::new(780., 570.), 6.);
+    editor.release(Point::new(760., 460.));
+    let layout = sample_layout(&editor, 1.);
+    let row = layout.toolbar.panels[1].unwrap();
+    assert!(row.top() > 460.);
+    assert!(layout.toolbar.menu.unwrap().top() > row.bottom());
+    assert_eq!(row.right(), 760.);
+}
+
+#[test]
+fn replacing_menus_and_warning_repaints_the_same_pixels_as_a_fresh_frame() {
+    let mut editor = sample_editor(1280, 800);
+    editor.press(Point::new(210., 320.), 6.);
+    editor.release(Point::new(850., 720.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    editor.press(Point::new(260., 340.), 6.);
+    editor.release(Point::new(450., 550.));
+    let mut preview = Preview::default();
+    let mut fonts = Fonts::default();
+    let mut canvas = Pixmap::new(1280, 800).unwrap();
+    compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25);
+    let initial = canvas.clone();
+    for mode in [CaptureMode::Video, CaptureMode::Gif, CaptureMode::Snapshot] {
+        editor.apply(EditAction::Mode(mode));
+        assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, 1.25).full);
+    }
+    assert_same_pixels(&canvas, &initial);
 }
