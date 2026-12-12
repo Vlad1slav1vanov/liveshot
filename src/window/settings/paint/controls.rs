@@ -8,10 +8,23 @@ fn mix(a: Color, b: Color, t: u8) -> Color {
 }
 
 impl Painter<'_> {
-    pub(super) fn control(&mut self, r: Rect, b: &Button, state: &Interaction, now: Instant) {
-        let target = Target::button(r, b.action, Group::Settings, b.enabled);
+    pub(super) fn control(&mut self, bounds: Rect, b: &Button, state: &Interaction, now: Instant) {
+        let target = Target::button(bounds, b.action, Group::Settings, b.enabled);
         let visual = state.visual(target, now);
         let s = self.scale;
+        // The toggle's focus ring follows the track inside its larger hit area.
+        let (r, radius) = match b.style {
+            Style::Toggle(_) => (
+                rect(
+                    bounds.left() + 4. * s,
+                    bounds.top() + 6. * s,
+                    44. * s,
+                    24. * s,
+                ),
+                12.,
+            ),
+            _ => (bounds, 8.),
+        };
         let label = &b.label;
         let c = &self.palette;
         let (ink, muted, accent, edge, tint, base, key, focus) = (
@@ -32,32 +45,23 @@ impl Painter<'_> {
         };
         if visual.focused {
             if let Some(outer) = r.outset(3. * s, 3. * s) {
-                self.fill(outer, 11., focus);
+                self.fill(outer, radius + 3., focus);
             }
             if let Some(inner) = r.outset(s, s) {
-                self.fill(inner, 9., base);
+                self.fill(inner, radius + 1., base);
             }
         }
         match b.style {
             Style::Toggle(on) => {
                 let track = if on { [40, 107, 222] } else { self.palette.off };
-                self.fill(r, 8., bg);
-                let body = rect(r.left() + 4. * s, r.top() + 6. * s, 44. * s, 24. * s);
-                self.fill(
-                    body,
-                    12.,
-                    if visual.pressed {
-                        mix(track, ink, 65)
-                    } else {
-                        mix(track, accent, visual.hover / 3)
-                    },
-                );
+                let strength = if visual.pressed { 65 } else { visual.hover / 7 };
+                self.fill(r, radius, mix(track, ink, strength));
                 let x = if on {
-                    body.right() - 21. * s
+                    r.right() - 21. * s
                 } else {
-                    body.left() + 3. * s
+                    r.left() + 3. * s
                 };
-                self.fill(rect(x, body.top() + 3. * s, 18. * s, 18. * s), 9., [255; 3]);
+                self.fill(rect(x, r.top() + 3. * s, 18. * s, 18. * s), 9., [255; 3]);
             }
             Style::Tab(active) => {
                 if active || visual.pressed || visual.hover > 0 {
@@ -66,7 +70,7 @@ impl Painter<'_> {
                 self.text(
                     r,
                     label,
-                    14.,
+                    TAB_FONT_SIZE,
                     if active { accent } else { text },
                     true,
                     active,

@@ -1,18 +1,5 @@
 use super::*;
 
-fn center(target: &Target) -> Point {
-    Point::new(
-        target.bounds.left() + target.bounds.width() / 2.,
-        target.bounds.top() + target.bounds.height() / 2.,
-    )
-}
-
-fn still() -> Interaction {
-    let mut state = Interaction::default();
-    state.set_reduced_motion(true);
-    state
-}
-
 #[test]
 fn cached_text_and_targets_match_full_layout_across_hover_and_invalidation() {
     let mut fonts = Fonts::default();
@@ -91,7 +78,19 @@ fn cached_text_and_targets_match_full_layout_across_hover_and_invalidation() {
         );
         assert_eq!(hits, expected, "step {step}");
         assert_eq!(canvas, fresh, "step {step}");
-        pointer = Some(center(&hits[step % hits.len()]));
+        let next = match step {
+            0 => &hits[1], // Tab next to General.
+            1 => {
+                save_preview(&canvas, "tab-hover", dark);
+                hits.iter().find(|t| t.action == NOTIFICATIONS).unwrap()
+            }
+            2 => {
+                save_preview(&canvas, "toggle-hover", dark);
+                &hits[0]
+            }
+            _ => &hits[step % hits.len()],
+        };
+        pointer = Some(center(next));
     }
 }
 

@@ -1,7 +1,32 @@
 mod cache;
+mod controls;
 
 use super::*;
 use crate::{controls::NativeKeys, settings::SHORTCUTS};
+
+const NOTIFICATIONS: Action = Action::Setting(Set::Profile(ProfileChange::Notifications));
+
+fn save_preview(canvas: &Pixmap, name: &str, dark: bool) {
+    if let Some(out) = std::env::var_os("LIVESHOT_PREFERENCES_PREVIEWS") {
+        let style = if dark { "dark" } else { "light" };
+        canvas
+            .save_png(std::path::Path::new(&out).join(format!("{name}-{style}.png")))
+            .unwrap();
+    }
+}
+
+fn center(target: &Target) -> Point {
+    Point::new(
+        target.bounds.left() + target.bounds.width() / 2.,
+        target.bounds.top() + target.bounds.height() / 2.,
+    )
+}
+
+fn still() -> Interaction {
+    let mut state = Interaction::default();
+    state.set_reduced_motion(true);
+    state
+}
 
 struct Fixture {
     profile: Settings,
@@ -98,6 +123,54 @@ fn keyboard_stops_skip_hidden_rows_and_keep_tabs_together() {
     locked.can_bind = false;
     view.draw(&mut canvas, &mut fonts, &mut state, None, 1., false, locked);
     assert!(view.stops.is_empty());
+}
+
+#[test]
+fn tabs_keep_their_spacing_and_hit_bounds_across_page_and_logo_changes() {
+    let data = Fixture::default();
+    let mut fonts = Fonts::default();
+    let mut view = SettingsView::default();
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut narrow = 384;
+        let mut wide = 720;
+        while wide - narrow > 1 {
+            let mid = (wide + narrow) / 2;
+            let layout = layout::build(&view, &mut fonts, mid as f32, scale, &data.content());
+            if matches!(layout.header[0].item, layout::Item::Brand(_)) {
+                wide = mid;
+            } else {
+                narrow = mid;
+            }
+        }
+        for width in [384., 520., 559., 560., 720., narrow as f32, wide as f32] {
+            let mut reference = None;
+            for &(page, _) in PAGES {
+                view.page = page;
+                let layout = layout::build(&view, &mut fonts, width, scale, &data.content());
+                let tabs = layout.targets(0., width, HEADER, scale);
+                assert_eq!(tabs.len(), PAGES.len());
+                assert_eq!(reference.get_or_insert_with(|| tabs.clone()), &tabs);
+                let first = &layout.header[0];
+                let brand = matches!(first.item, layout::Item::Brand(_));
+                assert_eq!(brand, width >= wide as f32);
+                if brand {
+                    assert!((first.rect.right() + 8. + 144.) * scale < tabs[0].bounds.left());
+                }
+                for (tab, &(_, name)) in tabs.iter().zip(PAGES) {
+                    let size = TAB_FONT_SIZE * scale;
+                    assert!(fonts.width(name, size) <= tab.bounds.width());
+                    assert!(fonts.heading_layout(name, size).width() <= tab.bounds.width());
+                }
+                for pair in tabs.windows(2) {
+                    let left = pair[0].bounds.right();
+                    let right = pair[1].bounds.left();
+                    assert!((right - left - 8. * scale).abs() < 0.001);
+                    let gap = Point::new((left + right) / 2., HEADER * scale / 2.);
+                    assert!(target_at(&tabs, gap).is_none());
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -304,12 +377,7 @@ fn themes_follow_system_only_when_selected_and_focus_has_a_separate_shape() {
                 data.content(),
             );
             assert_ne!(canvas.pixel(2, 2), canvas.pixel(2, 100));
-            if let Some(out) = std::env::var_os("LIVESHOT_PREFERENCES_PREVIEWS") {
-                let style = if dark { "dark" } else { "light" };
-                canvas
-                    .save_png(std::path::Path::new(&out).join(format!("{name}-{style}.png")))
-                    .unwrap();
-            }
+            save_preview(&canvas, name, dark);
         }
     }
 }

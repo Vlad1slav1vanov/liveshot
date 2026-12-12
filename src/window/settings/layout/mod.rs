@@ -8,6 +8,8 @@ pub(super) use text::Label;
 use super::*;
 use Action::Setting;
 
+const WIDE_EDGE: f32 = 24.;
+
 pub(super) struct Layout {
     pub rows: Vec<Node>,
     pub header: Vec<Node>,
@@ -138,36 +140,37 @@ impl Builder<'_> {
     }
 
     fn header(&mut self, width: f32) {
+        const GAP: f32 = 8.;
         let tabs: Vec<_> = PAGES
             .iter()
-            .map(|(page, name)| (*page, *name, self.width(name, 14.)))
+            .map(|&(page, name)| {
+                let mut tab =
+                    Button::new(Action::Tab(page), name, Style::Tab(self.view.page == page));
+                let w = tab
+                    .label
+                    .measure_tab(self.fonts, TAB_FONT_SIZE * self.scale);
+                (tab, (w / self.scale).ceil())
+            })
             .collect();
-        let total: f32 = tabs.iter().map(|item| item.2).sum();
-        let brand = width > total + PAGES.len() as f32 * 32. + 216.;
-        if brand {
+        let count = tabs.len() as f32;
+        let total = tabs.iter().map(|(_, w)| w).sum::<f32>() + GAP * (count - 1.);
+        let edge = self.x - 16.;
+        let available = width - 2. * edge;
+        let extra = ((available - total) / count).clamp(2., 32.);
+        let block = total + extra * count;
+        // Reserve the wider margins even below 560 so the logo cannot disappear as we grow.
+        let mut x = if width - 2. * edge.max(WIDE_EDGE) >= block + 216. {
             self.push(
-                rect(self.x - 16., 12., 44., 44.),
+                rect(edge, 12., 44., 44.),
                 Item::Brand(Label::new("Liveshot")),
             );
-        }
-        let available = width - 2. * (self.x - 16.);
-        let extra = ((available - total) / PAGES.len() as f32).clamp(2., 32.);
-        let block = total + extra * PAGES.len() as f32;
-        let mut x = if brand {
-            self.x + self.w + 16. - block
+            width - edge - block
         } else {
             (width - block) / 2.
         };
-        for (page, name, w) in tabs {
-            self.push(
-                rect(x, 12., w + extra, 44.),
-                Item::Control(Button::new(
-                    Action::Tab(page),
-                    name,
-                    Style::Tab(self.view.page == page),
-                )),
-            );
-            x += w + extra;
+        for (tab, w) in tabs {
+            self.push(rect(x, 12., w + extra, 44.), Item::Control(tab));
+            x += w + extra + GAP;
         }
     }
 
@@ -282,7 +285,7 @@ pub(super) fn build(
     scale: f32,
     data: &Content<'_>,
 ) -> Layout {
-    let edge = ((width - 820.) / 2.).max(if width < 560. { 16. } else { 24. });
+    let edge = ((width - 820.) / 2.).max(if width < 560. { 16. } else { WIDE_EDGE });
     let mut b = Builder {
         nodes: vec![],
         x: edge + 16.,

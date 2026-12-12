@@ -29,6 +29,14 @@ impl Label {
             .get_or_init(|| Box::new(fonts.line_layout(&self.text, size)))
     }
 
+    // Reserve both weights so selecting a different tab never moves its neighbours.
+    pub(super) fn measure_tab(&mut self, fonts: &mut Fonts, size: f32) -> f32 {
+        let heading = fonts.heading_layout(&self.text, size);
+        let width = self.normal(fonts, size).width().max(heading.width());
+        self.heading = OnceCell::from(Some(Box::new(heading)));
+        width
+    }
+
     pub(in crate::window::settings) fn heading(
         &self,
         fonts: &mut Fonts,

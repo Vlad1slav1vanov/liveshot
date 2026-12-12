@@ -48,18 +48,18 @@ impl Painter<'_> {
         bold: bool,
     ) {
         let size = size * self.scale;
+        let (layout, clip) =
+            if bold && let Some(layout) = label.heading(self.fonts, size, r.width()) {
+                (layout, if center { r.round() } else { None })
+            } else {
+                (label.normal(self.fonts, size), r.round())
+            };
         let mut x = r.left();
         if center {
-            x += ((r.width() - label.normal(self.fonts, size).width()) / 2.).max(0.);
+            x += ((r.width() - layout.width()) / 2.).max(0.);
         }
         let p = Point::new(x, r.top() + (r.height() - 1.25 * size) / 2.);
-        if bold && let Some(layout) = label.heading(self.fonts, size, r.width()) {
-            self.fonts
-                .draw_layout(&mut self.canvas.as_mut(), p, layout, color, None);
-        } else {
-            let layout = label.normal(self.fonts, size);
-            self.fonts
-                .draw_layout(&mut self.canvas.as_mut(), p, layout, color, r.round());
-        }
+        self.fonts
+            .draw_layout(&mut self.canvas.as_mut(), p, layout, color, clip);
     }
 }

@@ -59,20 +59,27 @@ impl SettingsView {
         self.reveal = true;
         KeyOutcome::Redraw
     }
+
+    pub(super) fn change_page(&mut self, page: SettingsPage, state: &mut Interaction) -> bool {
+        if self.page == page {
+            return false;
+        }
+        self.page = page;
+        self.scroll = 0.;
+        self.expanded = false;
+        self.stops.clear();
+        self.cache = None;
+        state.focus = state.focus.map(|_| Action::Tab(page));
+        state.cancel_press();
+        true
+    }
 }
 
 impl WindowUi {
     pub(crate) fn change_page(&mut self, page: SettingsPage) -> bool {
-        if self.settings_view.page == page {
+        if !self.settings_view.change_page(page, &mut self.interaction) {
             return false;
         }
-        self.settings_view.page = page;
-        self.settings_view.scroll = 0.;
-        self.settings_view.expanded = false;
-        self.settings_view.stops.clear();
-        self.settings_view.cache = None;
-        self.interaction.focus = self.interaction.focus.map(|_| Action::Tab(page));
-        self.interaction.cancel_press();
         self.hits.retain(|t| t.group == Some(Group::Tabs));
         true
     }

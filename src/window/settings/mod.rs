@@ -22,6 +22,7 @@ use tiny_skia::{Pixmap, Rect};
 use winit::{keyboard::NamedKey, window::CursorIcon};
 
 const HEADER: f32 = 68.;
+const TAB_FONT_SIZE: f32 = 14.;
 
 impl Theme {
     pub(super) fn dark(self, system: Option<winit::window::Theme>) -> bool {
