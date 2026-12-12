@@ -2,7 +2,9 @@
 name = "liveshot"
 version = "0.1.0"
 edition = "2024"
-description = "A tray utility for capturing and annotating screenshots"
+description = "Capture and annotate screenshots, and record GIFs and MP4 videos on Windows and macOS"
+license = "MIT"
+repository = "https://github.com/Vlad1slav1vanov/liveshot"
 
 [dependencies]
 anyhow = "1"

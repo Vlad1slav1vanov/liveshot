@@ -1,0 +1,106 @@
+# Liveshot user guide
+
+[Русский](usage.ru.md) · [Project home](../README.md)
+
+Liveshot’s controls are in Russian. The labels in parentheses below match the app. For Linux, see [Screenshots on Linux](#screenshots-on-linux). The following sections cover Windows and macOS.
+
+## Before you start
+
+Download the archive and `SHA256SUMS.txt` from the same [release](https://github.com/Vlad1slav1vanov/liveshot/releases). Compare the full hash next to your filename with the output of `Get-FileHash -Algorithm SHA256 <file>` in PowerShell, `shasum -a 256 <file>` on Mac or `sha256sum <file>` on Linux. Replace `<file>` with the archive path. Stop if the values differ. Matching hashes verify the download, not the identity of the publisher.
+
+The first Windows EXE is unsigned and [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may show a warning. Allow desktop microphone access if recording your voice. Windows N needs the Media Feature Pack for MP4. Mac builds use an ad hoc signature without Developer ID or notarization. [macOS may block the app](https://support.apple.com/en-us/102445). Check the source of the file and follow your device policy. In Privacy & Security, allow screen and system audio recording for capture and microphone access for voice. Restart Liveshot if prompted.
+
+## Quick start
+
+Extract the Windows x64 ZIP and run `liveshot.exe`. On macOS 14 or later, extract the ZIP for your processor, move `Liveshot.app` to a permanent location and open it. Look for a black cat in a white frame on a turquoise background. A red dot appears with the first recorded frame and disappears when saving begins.
+
+On Windows, left-click the tray icon to select an area or right-click for the menu. While recording, either click opens the recording controls. Check the hidden icons if you cannot see the cat. On Mac, use the menu bar icon. Closing settings leaves Liveshot running. Choose Quit (Выход) to stop it.
+
+[See the editor, settings and recording controls](verification.md#виды-интерфейса)
+
+| Action | Windows | macOS |
+|---|---|---|
+| Capture area (Снять область) | Ctrl + Alt + A | ⇧⌘A |
+| Capture full screen (Снять весь экран) | Ctrl + Alt + F | ⇧⌘F |
+| Select an area for GIF or stop GIF | Ctrl + Alt + G | ⇧⌘G |
+| Record a monitor or stop any MP4 | Ctrl + Alt + R | ⇧⌘R |
+| Color picker (Пипетка) | Ctrl + Alt + C | Unavailable |
+| Copy selection | Ctrl + C | ⌘C |
+| Save selection | Ctrl + S | ⌘S |
+| Undo | Ctrl + Z | ⌘Z |
+| Cancel input or close a panel or editor | Esc | Esc |
+
+These are the defaults. The menu shows current assignments. A shortcut targets the monitor under the pointer. On Mac, a menu command uses the screen containing the menu. Allow screen and system audio recording in macOS Privacy & Security. To record your voice, also grant microphone access.
+
+## Select once for a screenshot, GIF or video
+
+1. Choose Capture area (Снять область). Drag a rectangle. Its size is in original pixels. Drag any of the eight handles to resize, or select Move (Переместить) to reposition it.
+2. Select Screenshot (Снимок), GIF or Video (Видео). The active mode is bold on a filled background. Actions appear below the selection, or above it when space is tight.
+3. For a screenshot, choose Copy (Копировать) or Save (Сохранить) to pick a PNG filename. Cancelling the dialog keeps your edits.
+4. To record that area, select GIF and the red circle, or Video and Start recording (Начать запись). In Video you can toggle microphone and system audio separately. A crossed-out icon means off. Use the cross, Cancel (Отмена) or Esc to cancel. Switching back to Screenshot before starting restores your annotations and undo history. Annotations stay out of recordings.
+
+**Annotate.** Choose the arrow, rectangle, pen or text tool. Click it again to deselect. Press Enter to finish a caption. The color square opens a palette, gradient and HEX field such as `#2D7FF9`. Widths of 2, 3, 5 or 8 pixels apply to subsequent strokes.
+
+**Use the keyboard.** Tab and Shift+Tab move between the canvas, tools, modes and actions. Use arrows, Enter and Space inside a group. Enter on an empty canvas selects the entire screen. Arrow keys move a finished selection one pixel. Hold Shift to move the right or bottom edge, or Alt (Option on Mac) for left or top. Keyboard adjustment cancels the automatic action for that selection.
+
+## Settings (Настройки)
+
+Changes take effect immediately. If saving fails, the previous value stays active and the row shows the reason.
+
+**General (Общие).** Area capture opens the editor by default. Full screen saves a PNG. Set each to Open editor (Открыть редактор), Copy (Копировать) or Save (Сохранить). When an automatic action is set, a hint appears before you release the mouse. Choose Capture and annotate area (Снять и разметить область) to edit once. If copying or saving fails, retry from the editor.
+
+The default folder is `Liveshot` under Pictures, typically `%USERPROFILE%\Pictures\Liveshot` or `~/Pictures/Liveshot`. Click the path to see it, Change (Изменить…) to pick another folder or Open (Открыть) to browse it. Automatic saves use a free name. Copying alone creates no file. General also controls notifications, start at login and the system, light or dark theme.
+
+**Recording (Запись).** Choose Microphone (Микрофон) and System sound (Системный звук) for the next MP4. Only system sound starts enabled. Countdown is off by default, with 3 and 5 second options. The border, timer and cursor are on by default.
+
+Under GIF and video (GIF и видео), Highlight cursor (Подсвечивать курсор) adds a translucent yellow circle. Show clicks (Показывать клики) adds fading rings for primary and secondary clicks. Both start off and only affect recorded frames. Turning off Record cursor (Записывать курсор) suspends both effects and remembers your choices.
+
+**Shortcuts (Сочетания клавиш).** Click a binding and press the desired keys. Manual input (Ввести вручную) accepts names such as `Ctrl+Shift+Y`. Enter confirms, Esc cancels and Reset (Сбросить) restores one default. If a shortcut conflicts, use the menu or reassign it. Existing bindings survive upgrades.
+
+### Start at login
+
+Start at login (Автозапуск) is off by default. Turn it on in General to run in the background for your account. Signing in does not start capture.
+
+- Windows uses a shortcut to the extracted EXE. After moving it, launch the new copy and update the shortcut in settings. Check Apps → Startup in Windows if disabled. Turning off the setting removes Liveshot’s shortcut. A second launch contacts the running instance. Shortcuts and scripts can use `liveshot.exe area`, `liveshot.exe full` and `liveshot.exe settings`.
+- On Mac, approve the app in System Settings → General → Login Items & Extensions. After moving it, launch it again and toggle the setting if necessary. Turning it off unregisters the app.
+
+## Color picker on Windows
+
+Press Ctrl+Alt+C or choose Color picker (Пипетка) to freeze all displays. The magnifier shows the pixel and its `#RRGGBB` value. Left-click to copy the code as text. Esc cancels. A conflicting shortcut can be changed in Settings → Shortcuts → Пипетка.
+
+## Record and stop
+
+| Output | Start | Stop without a shortcut |
+|---|---|---|
+| Silent looping GIF | Записать GIF, select an area, click the red circle | Square Stop button or Остановить GIF |
+| Area MP4 | Записать область, select an area, click Начать запись | Стоп or Остановить видео |
+| Monitor MP4 | Записать весь экран | Остановить видео |
+
+During countdown, press Cancel, Esc or the shortcut again. The countdown adds no frames or audio. Cancellation restores the selection. You can stop during preparation. The timer starts on the first frame. If starting fails, address the reported issue and retry with the same area.
+
+The timer and Stop normally sit outside the area or on another display. If necessary, GIF controls can sit inside the area and stay out of the recording. For full-screen MP4 on one monitor, stop via the menu or shortcut. On Mac the menu bar shows the format and optional timer. On Windows hover over the tray icon. System menus can appear in full-screen video, so use the shortcut for a clean ending. Quit waits for recording to finish.
+
+**Change effects while recording.** Turn on Show clicks in the menu halfway through a GIF. Rings appear from the next frame and earlier frames stay unchanged. The setting carries over to MP4 and survives a restart. You can also use settings on a free second monitor. If the OS blocks mouse events, restore access and choose Retry (Повторить подключение) in the menu. The recording continues.
+
+The panel shows the current MP4 audio sources. Changing sources or cursor visibility during capture affects the next recording. MP4 uses H.264 at a target 30 fps. Enabled sources share one AAC track. With both off, the file has video only. Windows N needs the Media Feature Pack. If Windows cannot capture MP4 without the pointer, turn on Record cursor and retry. This setting does not hide the desktop pointer.
+
+## Find the result
+
+The result card shows the name, dimensions and recording duration where applicable. Choose Open (Открыть), Open folder (Открыть папку) or Copy (Копировать) for PNG. Copy-only actions show a brief confirmation. Close (Закрыть) keeps the saved file.
+
+A regular card disappears after five idle seconds. Hover to keep it open or choose Show result (Показать результат) in the menu, then use Tab, Shift+Tab, Enter or Esc. A new capture dismisses the previous card. Saved fragment (Сохранён фрагмент) means part of an interrupted recording is available. Errors and warnings remain enabled when notifications are off.
+
+## Screenshots on Linux
+
+Use the x64 or ARM64 tarball for your system. The build baseline is Debian 12 with glibc. Extract it, open the extracted directory and run `./bin/liveshot settings`. For the application menu, install the archive’s `bin` and `share` trees under `~/.local` and include `~/.local/bin` in your desktop session’s PATH. The launcher runs `liveshot settings`.
+
+Use a graphical session with D-Bus, fontconfig, a font with Cyrillic glyphs (e.g. DejaVu Sans), the X11 or Wayland client libraries and a desktop portal with a file chooser. Tray visibility depends on the desktop’s StatusNotifier support. From the extracted directory you can also run `./bin/liveshot area` or `./bin/liveshot full`. Choose a save folder in settings if Pictures is unavailable.
+
+- **X11.** Use Ctrl+Alt+A for an area or Ctrl+Alt+F for a full screenshot. Drag a rectangle, select the arrow, rectangle, pen or text tool, then choose Save (Сохранить) to export a PNG.
+- **Wayland.** Install `xdg-desktop-portal` and a backend for your desktop. Approve capture when prompted. If access is required, request it using the capture button in settings. The Screenshot portal can supply an already selected area. When selecting a monitor through ScreenCast, Liveshot uses PipeWire and GStreamer with `gst-launch-1.0`, `pipewiresrc`, `videoconvert` and `pngenc`. On Debian these come from `gstreamer1.0-tools`, `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`. Shortcut availability and assignments depend on the GlobalShortcuts portal.
+
+The Linux menu offers screenshots, settings and quit. GIF, MP4, clipboard image export and the color picker are unavailable.
+
+## Build and verification
+
+Follow the [build and packaging guide](releasing.md). Read the [Windows](windows-verification.md) and [macOS and Linux](verification.md) reports in Russian for results by revision.
