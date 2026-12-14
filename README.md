@@ -15,10 +15,13 @@ Open [GitHub Releases](https://github.com/Vlad1slav1vanov/liveshot/releases), in
 | System | Portable | Installer |
 |---|---|---|
 | Windows x64 | `windows-x64-portable.zip` | `windows-x64-installer.exe` |
+| Windows 11 ARM64 | `windows-arm64.zip` | — |
 | macOS 14+ · Apple Silicon | `macos-arm64-portable.zip` | `macos-arm64-installer.pkg` |
 | macOS 14+ · Intel | `macos-x64-portable.zip` | `macos-x64-installer.pkg` |
 | Linux x64 | `linux-x64.tar.gz` | — |
 | Linux ARM64 | `linux-arm64.tar.gz` | — |
+
+On Windows, check **Settings → System → About → System type** to choose your processor. The Windows ARM64 ZIP is available starting with the first release that lists it under **Portable**.
 
 Compare the package’s SHA-256 with `SHA256SUMS.txt` from the same release and check its publisher signing status in the release notes. See [installation and first launch](docs/usage.md#install-or-run-from-a-zip) and [Linux requirements](docs/usage.md#screenshots-on-linux).
 

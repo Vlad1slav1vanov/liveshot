@@ -67,7 +67,17 @@ def release_notes(number, records, repository):
     if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repository):
         raise ValueError(f"Invalid GitHub repository: {repository}")
     base = f"https://github.com/{repository}/releases/download/v{number}"
-    lines = [info(number).rstrip()]
+    lines = [
+        info(number).rstrip(),
+        "",
+        "### Windows downloads / Загрузки для Windows",
+        "",
+        "In **Settings → System → About → System type**, check your processor. "
+        "Use `windows-arm64.zip` for Windows 11 on ARM64 or the Windows x64 files for an x64 processor.",
+        "",
+        "Проверьте тип процессора в разделе **Параметры → Система → О системе → Тип системы**. "
+        "Выберите `windows-arm64.zip` для Windows 11 на ARM64 или файлы Windows x64 для процессора x64.",
+    ]
     for kind, title in ((PORTABLE, "Portable"), (INSTALLER, "Installer")):
         lines.extend(["", f"### {title}", ""])
         for record in sorted(records, key=lambda item: item["filename"]):

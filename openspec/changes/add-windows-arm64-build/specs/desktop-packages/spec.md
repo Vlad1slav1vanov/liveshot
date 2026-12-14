@@ -4,7 +4,7 @@
 
 ### Requirement: Однозначный выбор пакета
 
-Начиная с первого выпуска с поддержкой Windows ARM64, для каждой версии V Liveshot MUST предоставлять шесть портативных пакетов с различимыми именами. Имя MUST указывать версию, ОС и фактическую архитектуру программы.
+Начиная с первого выпуска с поддержкой Windows ARM64, Liveshot MUST предоставлять шесть портативных пакетов и три установщика с различимыми именами. Имя MUST указывать версию, ОС и фактическую архитектуру программы. Для Windows x64 и macOS тип поставки MUST указываться суффиксом `portable` или `installer`.
 
 #### Scenario: Полный набор версии 0.1.0
 
@@ -13,13 +13,14 @@
 
 #### Scenario: Комплект с поддержкой Windows ARM64
 
-- **WHEN** сопровождающий проверяет комплект портативных пакетов версии V с поддержкой Windows ARM64
-- **THEN** в нём есть по одному файлу `liveshot-V-windows-arm64.zip`, `liveshot-V-windows-x64.zip`, `liveshot-V-macos-arm64.zip`, `liveshot-V-macos-x64.zip`, `liveshot-V-linux-x64.tar.gz` и `liveshot-V-linux-arm64.tar.gz`
+- **WHEN** сопровождающий проверяет комплект пакетов версии V с поддержкой Windows ARM64
+- **THEN** в нём есть `liveshot-V-windows-arm64.zip`, `liveshot-V-windows-x64-portable.zip`, `liveshot-V-macos-arm64-portable.zip`, `liveshot-V-macos-x64-portable.zip`, `liveshot-V-linux-x64.tar.gz` и `liveshot-V-linux-arm64.tar.gz`
+- **AND** в нём есть `liveshot-V-windows-x64-installer.exe`, `liveshot-V-macos-arm64-installer.pkg` и `liveshot-V-macos-x64-installer.pkg`
 - **AND** для следующей версии в этих именах меняется только номер версии
 
 #### Scenario: Неверная архитектура
 
-- **WHEN** в пакете с именем для Intel Mac находится исполняемый файл только для ARM64
+- **WHEN** в Portable или Installer с именем для Intel Mac находится исполняемый файл только для ARM64
 - **THEN** проверка отклоняет этот пакет с указанием ожидаемой и фактической архитектуры
 
 #### Scenario: EXE x64 внутри архива Windows ARM64

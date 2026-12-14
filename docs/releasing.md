@@ -30,6 +30,8 @@ python3 scripts/verify_package.py x86_64-unknown-linux-gnu dist/check
 
 On Windows x64 and macOS, pass `--with-installer` to both commands to build and check the pair. Use a Windows account without an existing Liveshot installation. The Windows verifier installs in a temporary directory, checks the Start Menu shortcut and uninstall entry, and uninstalls the test copy. The Mac verifier expands the `.pkg` without installing it. Both compare the executables in the two packages. On Linux, expect the tar.gz and `report-portable.json`.
 
+On Windows 11 ARM64, stage with `python scripts/package.py --stage dist/check`, then run `python scripts/verify_package.py aarch64-pc-windows-msvc dist/check`. Expect `liveshot-<version>-windows-arm64.zip` and `report-portable.json`.
+
 The verifier runs the unpacked or installed executable with `--help`. Use only trusted builds. It checks architecture, notices and resources and records the final file and executable hashes, package type, signing status, Git revision, tool versions and Linux library requirements. Use a clean checkout for release evidence so the revision identifies the sources that produced the package.
 
 ## Review licenses
@@ -44,7 +46,7 @@ The [0.1.0 rehearsal report](release-verification.md) records the tested revisio
 
 Use **Check Liveshot** on a pull request, a push to main or a manual run. These runs have read access and never create tags or releases. Each `package-<triple>` artifact contains the expected packages for that target and one JSON report per format. Check their commits against the run’s checkout SHA. The merge commit tested for a pull request may differ from its branch tip.
 
-Download `release-preview` from the same run. It contains `notes.md`, `manifest.json`, `commit.txt` and an `assets` directory. The base set is five archives and three installers, with nine attachments after including `SHA256SUMS.txt`. When the Windows ARM64 target is included, its Portable ZIP brings the counts to nine packages and ten attachments. From the assets directory run `sha256sum --check SHA256SUMS.txt` on Linux or `shasum -a 256 -c SHA256SUMS.txt` on Mac. On Windows compare `Get-FileHash -Algorithm SHA256` for each file against the matching line.
+Download `release-preview` from the same run. It contains `notes.md`, `manifest.json`, `commit.txt` and an `assets` directory. The assets contain six portable archives, including the Windows ARM64 ZIP, three installers and `SHA256SUMS.txt`. From the assets directory run `sha256sum --check SHA256SUMS.txt` on Linux or `shasum -a 256 -c SHA256SUMS.txt` on Mac. On Windows compare `Get-FileHash -Algorithm SHA256` for each file against the matching line.
 
 To reproduce assembly locally, check out that exact commit, extract the native artifacts under `packages/package-<triple>/` and run `python3 scripts/release.py assemble packages bundle` with a fresh output directory. Review the notes and verify the checksums in `bundle/assets`.
 
@@ -68,7 +70,7 @@ The signing jobs make a temporary keychain, sign the app with Hardened Runtime a
 
 1. Choose an unused numeric version, update Cargo.toml and the root package in Cargo.lock together, and add exactly one matching `## X.Y.Z` section with nonempty `### English` and `### Русский` sections in CHANGELOG.md. Record tested systems and pending live tests. The release script adds the **Portable** and **Installer** links and signing status.
 2. Review a successful rehearsal for that revision. When the maintainer decides to prepare the release, create and push the matching tag at the reviewed commit. Keep release tags restricted to trusted maintainers.
-3. **Prepare Liveshot draft** verifies the tag, repeats the native checks, signs the Mac packages and assembles `release-candidate`. The draft job verifies the tag again and uploads the complete candidate. The `release-candidate` checksums cover the final signed macOS files.
+3. **Prepare Liveshot draft** verifies the tag, repeats the native checks, signs the Mac packages and assembles `release-candidate`. The draft job verifies the tag again and uploads all ten attachments. The `release-candidate` checksums cover the final signed macOS files.
 4. Download the draft attachments and compare every digest with `release-candidate` from the same run. Complete the [desktop acceptance](#desktop-acceptance) and confirm the notes link to the attached files under **Portable** and **Installer**. The first release with the Windows installer can use unsigned EXEs. The notes report each file’s status and the guide explains SmartScreen.
 5. After review, the maintainer publishes manually with **Pre-release** selected. Check the Releases link from each README and verify the package links as a visitor.
 
@@ -80,6 +82,12 @@ Use clean systems without development tools. Cover Windows x64 and macOS 14+ on 
 2. Use the published v0.1.0 ZIP, change the save folder, shortcuts and recording settings, and save a capture. Quit the old copy, run the candidate installer and verify the values and files. If the portable copy uses Windows start at login, update its shortcut from the installed app and confirm its target.
 3. Repeat with an older installed build using the same installer identifiers. For the first release with installers, use a test build with a lower version. Confirm the new version starts from the same path and loads the profile. Check Windows removal in Settings, including the Start Menu and installed copy’s startup shortcut. The test profile and captures should still be present.
 4. Compare the acceptance record against the final asset hashes and confirm the remaining release checks for capture, annotation, PNG export and supported recording functions. Keep the release in draft if a required result is missing.
+
+### Windows ARM64 portable
+
+For the first Windows ARM64 release, download the ARM64 ZIP from the draft and match its SHA-256 to `release-candidate` from the same run. On a Windows 11 ARM64 device, extract the ZIP, start `liveshot.exe`, find the tray icon and test global shortcuts with another app focused. Capture the full display and a selected area, then open both saved PNGs. Play back a GIF with motion and an MP4 with distinct audible signals from the microphone and system output.
+
+Record the device, Windows version, release version and revision, ZIP name and SHA-256, and the result of each check in [Windows verification](windows-verification.md). Match the recorded hash to the draft attachment before publishing. Repeat acceptance if the attachment hash changes.
 
 ## Recover a partial upload
 

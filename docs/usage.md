@@ -12,7 +12,10 @@ Check the signing status for your download in the release notes. For an unsigned
 
 ## Install or run from a ZIP
 
+On Windows, open **Settings → System → About** and check **System type**. Choose the files for your processor.
+
 - **Windows x64.** Run the `windows-x64-installer.exe` wizard and open Liveshot from Start. To run without installing, extract `windows-x64-portable.zip` and open `liveshot.exe`. To uninstall, close Liveshot and go to Settings → Apps → Installed apps → Liveshot → Uninstall.
+- **Windows 11 ARM64.** Choose a release that lists `windows-arm64.zip` under **Portable**. Extract the ZIP and open `liveshot.exe`.
 - **macOS 14+ on Apple Silicon or Intel.** Check the chip or processor in About This Mac. Choose `macos-arm64-installer.pkg` for Apple Silicon or `macos-x64-installer.pkg` for Intel, complete the macOS Installer steps, then open Liveshot from Applications. For Portable, extract `macos-arm64-portable.zip` or `macos-x64-portable.zip`, move `Liveshot.app` to a permanent folder and open it.
 
 Version 0.1.0 uses ZIP names without `-portable`. To switch from a ZIP or update an installation, finish any capture, quit Liveshot and run the new installer. Your settings and saved captures carry over. If Windows start at login still points to an extracted copy, open the installed copy and choose Update (Обновить) under Settings → General → Start at login.

@@ -10,28 +10,28 @@ import macos_package
 import package
 import verify_package as verifier
 
-from targets import INSTALLER, PORTABLE, TARGETS, Target
+from targets import INSTALLER, PORTABLE, TARGETS
+
+
+PE_HEADER = b"MZ" + bytes(58) + b"\x40\0\0\0PE\0\0"
 
 
 class TargetTests(unittest.TestCase):
     def test_release_names(self):
-        arm = Target("aarch64-pc-windows-msvc", "windows-11-arm")
-        base = [target for target in TARGETS.values() if target.triple != arm.triple]
+        arm = TARGETS["aarch64-pc-windows-msvc"]
+        self.assertEqual(arm.runner, "windows-11-arm")
+        self.assertEqual(arm.kinds, (PORTABLE,))
         for version in ("0.1.0", "10.23.456"):
-            names = [target.filename(version, kind) for target in base for kind in target.kinds]
-            self.assertEqual(len(names), 8)
-            self.assertEqual(set(names), {
+            names = [target.filename(version, kind) for target in TARGETS.values() for kind in target.kinds]
+            self.assertCountEqual(names, [
                 f"liveshot-{version}-{suffix}" for suffix in (
                     "windows-x64-portable.zip", "windows-x64-installer.exe",
+                    "windows-arm64.zip",
                     "macos-arm64-portable.zip", "macos-arm64-installer.pkg",
                     "macos-x64-portable.zip", "macos-x64-installer.pkg",
                     "linux-x64.tar.gz", "linux-arm64.tar.gz",
                 )
-            })
-            self.assertEqual(arm.kinds, (PORTABLE,))
-            with_arm = set(names) | {arm.filename(version, kind) for kind in arm.kinds}
-            self.assertEqual(with_arm - set(names), {f"liveshot-{version}-windows-arm64.zip"})
-            self.assertEqual(len(with_arm), 9)
+            ])
         with self.assertRaisesRegex(ValueError, "installer"):
             arm.filename("1.0.0", INSTALLER)
 
@@ -66,6 +66,8 @@ class PackageTests(unittest.TestCase):
                 else:
                     prefix = "Liveshot.app/Contents/Resources/" if target.system == "macos" else ""
                     with zipfile.ZipFile(archive) as z:
+                        if target.system == "windows":
+                            self.assertEqual(z.read("liveshot.exe"), self.exe.read_bytes())
                         for name, src in self.files.items():
                             self.assertEqual(z.read(prefix + name), src.read_bytes())
 
@@ -120,6 +122,36 @@ class PackageTests(unittest.TestCase):
         header = b"\xcf\xfa\xed\xfe"
         for cpu, arch in [(7, "x86_64"), (12, "aarch64")]:
             self.assertEqual(verifier.architecture(header + bytes([cpu, 0, 0, 1])), arch + "-apple-darwin")
+
+    def test_windows_architecture(self):
+        self.assertEqual(verifier.architecture(PE_HEADER + b"\x64\x86"), "x86_64-pc-windows-msvc")
+        self.assertEqual(verifier.architecture(PE_HEADER + b"\x64\xaa"), "aarch64-pc-windows-msvc")
+
+        target = TARGETS["aarch64-pc-windows-msvc"]
+        archive = self.root / target.filename("1.2.3")
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("liveshot.exe", PE_HEADER + b"\x64\x86")
+        with patch("verify_package.platform.system", return_value="Windows"), patch(
+            "verify_package.subprocess.run"
+        ) as run:
+            with self.assertRaisesRegex(ValueError, "Expected aarch64-pc-windows-msvc, found x86_64-pc-windows-msvc"):
+                verifier.verify(archive, target, "1.2.3")
+            run.assert_not_called()
+
+    def test_windows_arm64_portable_notices(self):
+        target = TARGETS["aarch64-pc-windows-msvc"]
+        icons = package.ROOT / "assets/icons"
+        self.exe.write_bytes(PE_HEADER + b"\x64\xaa" + (icons / "liveshot.ico").read_bytes()
+                             + (icons / "tray-recording.ico").read_bytes())
+        archive = package.pack(self.exe, self.root, target.triple, "1.2.3")[PORTABLE]
+        unpacked = self.root / "unpacked"
+        unpacked.mkdir()
+        verifier.unpack(archive, unpacked)
+        self.assertEqual(verifier.inspect(unpacked, target, "1.2.3"), unpacked / "liveshot.exe")
+
+        (unpacked / package.FILE.name).unlink()
+        with self.assertRaisesRegex(ValueError, "THIRD_PARTY_NOTICES"):
+            verifier.inspect(unpacked, target, "1.2.3")
 
     def test_mac_installer_rejects_mismatched_architecture(self):
         directory = self.root / "expanded"

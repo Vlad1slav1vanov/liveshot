@@ -15,10 +15,13 @@
 | Система | Portable | Installer |
 |---|---|---|
 | Windows x64 | `windows-x64-portable.zip` | `windows-x64-installer.exe` |
+| Windows 11 ARM64 | `windows-arm64.zip` | — |
 | macOS 14+ · Apple Silicon | `macos-arm64-portable.zip` | `macos-arm64-installer.pkg` |
 | macOS 14+ · Intel | `macos-x64-portable.zip` | `macos-x64-installer.pkg` |
 | Linux x64 | `linux-x64.tar.gz` | — |
 | Linux ARM64 | `linux-arm64.tar.gz` | — |
+
+В Windows тип процессора указан в разделе **Параметры → Система → О системе → Тип системы**. ZIP для Windows ARM64 доступен начиная с первого выпуска, в котором он указан в разделе **Portable**.
 
 Сверьте SHA-256 пакета с `SHA256SUMS.txt` из того же выпуска и проверьте статус подписи издателя в заметках. Подробнее об [установке и запуске](docs/usage.ru.md#установка-или-запуск-из-zip) и [зависимостях Linux](docs/usage.ru.md#снимки-в-linux).
 

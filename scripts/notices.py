@@ -90,7 +90,7 @@ def render(packages):
     parts = [f"""# Third-party notices
 
 Liveshot's MIT license covers its own code. The notices below cover the union
-of dependencies for the five release targets and the local Windows GNU variants.
+of dependencies for the release matrix and the local Windows GNU variants.
 Some components are specific to one platform. Identical notices appear once.
 For self_cell we use Apache-2.0. For the Objective-C bindings and dispatch we use
 MIT (Steven Sheldon, Mads Marquart and contributors). See the [objc2 license](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md).

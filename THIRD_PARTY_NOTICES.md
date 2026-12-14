@@ -1,7 +1,7 @@
 # Third-party notices
 
 Liveshot's MIT license covers its own code. The notices below cover the union
-of dependencies for the five release targets and the local Windows GNU variants.
+of dependencies for the release matrix and the local Windows GNU variants.
 Some components are specific to one platform. Identical notices appear once.
 For self_cell we use Apache-2.0. For the Objective-C bindings and dispatch we use
 MIT (Steven Sheldon, Mads Marquart and contributors). See the [objc2 license](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md).
@@ -7027,7 +7027,7 @@ is licensed under:
 at your option.
 ````
 
-## rustybuzz-0.14.1 (MIT), windows-0.62.2 (MIT OR Apache-2.0), windows-collections-0.3.2 (MIT OR Apache-2.0), windows-core-0.62.2 (MIT OR Apache-2.0), windows-future-0.3.2 (MIT OR Apache-2.0), windows-link-0.101.0 (MIT OR Apache-2.0), windows-link-0.2.1 (MIT OR Apache-2.0), windows-numerics-0.3.1 (MIT OR Apache-2.0), windows-result-0.4.1 (MIT OR Apache-2.0), windows-strings-0.5.1 (MIT OR Apache-2.0), windows-sys-0.101.0 (MIT OR Apache-2.0), windows-sys-0.52.0 (MIT OR Apache-2.0), windows-sys-0.59.0 (MIT OR Apache-2.0), windows-sys-0.61.2 (MIT OR Apache-2.0), windows-targets-0.52.6 (MIT OR Apache-2.0), windows-threading-0.2.1 (MIT OR Apache-2.0), windows_x86_64_gnu-0.52.6 (MIT OR Apache-2.0), windows_x86_64_gnullvm-0.52.6 (MIT OR Apache-2.0), windows_x86_64_msvc-0.52.6 (MIT OR Apache-2.0)
+## rustybuzz-0.14.1 (MIT), windows-0.62.2 (MIT OR Apache-2.0), windows-collections-0.3.2 (MIT OR Apache-2.0), windows-core-0.62.2 (MIT OR Apache-2.0), windows-future-0.3.2 (MIT OR Apache-2.0), windows-link-0.101.0 (MIT OR Apache-2.0), windows-link-0.2.1 (MIT OR Apache-2.0), windows-numerics-0.3.1 (MIT OR Apache-2.0), windows-result-0.4.1 (MIT OR Apache-2.0), windows-strings-0.5.1 (MIT OR Apache-2.0), windows-sys-0.101.0 (MIT OR Apache-2.0), windows-sys-0.52.0 (MIT OR Apache-2.0), windows-sys-0.59.0 (MIT OR Apache-2.0), windows-sys-0.61.2 (MIT OR Apache-2.0), windows-targets-0.52.6 (MIT OR Apache-2.0), windows-threading-0.2.1 (MIT OR Apache-2.0), windows_aarch64_msvc-0.52.6 (MIT OR Apache-2.0), windows_x86_64_gnu-0.52.6 (MIT OR Apache-2.0), windows_x86_64_gnullvm-0.52.6 (MIT OR Apache-2.0), windows_x86_64_msvc-0.52.6 (MIT OR Apache-2.0)
 
 ````text
 MIT License
@@ -8958,7 +8958,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-## windows-0.62.2 (MIT OR Apache-2.0), windows-collections-0.3.2 (MIT OR Apache-2.0), windows-core-0.62.2 (MIT OR Apache-2.0), windows-future-0.3.2 (MIT OR Apache-2.0), windows-link-0.101.0 (MIT OR Apache-2.0), windows-link-0.2.1 (MIT OR Apache-2.0), windows-numerics-0.3.1 (MIT OR Apache-2.0), windows-result-0.4.1 (MIT OR Apache-2.0), windows-strings-0.5.1 (MIT OR Apache-2.0), windows-sys-0.101.0 (MIT OR Apache-2.0), windows-sys-0.52.0 (MIT OR Apache-2.0), windows-sys-0.59.0 (MIT OR Apache-2.0), windows-sys-0.61.2 (MIT OR Apache-2.0), windows-targets-0.52.6 (MIT OR Apache-2.0), windows-threading-0.2.1 (MIT OR Apache-2.0), windows_x86_64_gnu-0.52.6 (MIT OR Apache-2.0), windows_x86_64_gnullvm-0.52.6 (MIT OR Apache-2.0), windows_x86_64_msvc-0.52.6 (MIT OR Apache-2.0)
+## windows-0.62.2 (MIT OR Apache-2.0), windows-collections-0.3.2 (MIT OR Apache-2.0), windows-core-0.62.2 (MIT OR Apache-2.0), windows-future-0.3.2 (MIT OR Apache-2.0), windows-link-0.101.0 (MIT OR Apache-2.0), windows-link-0.2.1 (MIT OR Apache-2.0), windows-numerics-0.3.1 (MIT OR Apache-2.0), windows-result-0.4.1 (MIT OR Apache-2.0), windows-strings-0.5.1 (MIT OR Apache-2.0), windows-sys-0.101.0 (MIT OR Apache-2.0), windows-sys-0.52.0 (MIT OR Apache-2.0), windows-sys-0.59.0 (MIT OR Apache-2.0), windows-sys-0.61.2 (MIT OR Apache-2.0), windows-targets-0.52.6 (MIT OR Apache-2.0), windows-threading-0.2.1 (MIT OR Apache-2.0), windows_aarch64_msvc-0.52.6 (MIT OR Apache-2.0), windows_x86_64_gnu-0.52.6 (MIT OR Apache-2.0), windows_x86_64_gnullvm-0.52.6 (MIT OR Apache-2.0), windows_x86_64_msvc-0.52.6 (MIT OR Apache-2.0)
 
 ````text
 Apache License

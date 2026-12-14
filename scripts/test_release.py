@@ -64,6 +64,8 @@ class BundleTests(unittest.TestCase):
                 data = dict(version=self.number, commit=self.commit, filename=file.name, kind=kind,
                             signing=signing, target=triple, sha256=release.digest(file), payload_sha256="1" * 64)
                 (folder / report_name(kind)).write_text(json.dumps(data))
+        self.arm_archive = (self.packages / "package-aarch64-pc-windows-msvc"
+                            / f"liveshot-{self.number}-windows-arm64.zip")
 
     def prepare_signed(self):
         for triple, target in TARGETS.items():
@@ -86,10 +88,12 @@ class BundleTests(unittest.TestCase):
 
     def test_exact_hashes_and_damage(self):
         files = self.assemble()
-        self.assertEqual(len(files), len(self.files) + 1)
-        self.assertEqual(files[-1].read_text().splitlines(),
-                         [f"{release.digest(p)}  {p.name}" for p in sorted(self.files, key=lambda p: p.name)])
-        files[0].write_bytes(files[0].read_bytes() + b"x")
+        self.assertEqual(len(files), 10)
+        sums = files[-1].read_text().splitlines()
+        self.assertEqual(sums, [f"{release.digest(p)}  {p.name}" for p in sorted(self.files, key=lambda p: p.name)])
+        arm_asset = self.bundle / "assets" / self.arm_archive.name
+        self.assertIn(f"{release.digest(self.arm_archive)}  {arm_asset.name}", sums)
+        arm_asset.write_bytes(arm_asset.read_bytes() + b"x")
         with self.assertRaisesRegex(ValueError, "SHA256"):
             release.verify_bundle(self.bundle, self.number, self.commit)
 
@@ -99,16 +103,16 @@ class BundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected"):
             self.assemble()
         extra.unlink()
-        self.files[0].write_bytes(b"corrupt")
+        self.arm_archive.write_bytes(b"corrupt")
         with self.assertRaisesRegex(ValueError, "sha256"):
             self.assemble()
-        self.files[0].unlink()
-        with self.assertRaisesRegex(ValueError, "missing"):
+        self.arm_archive.unlink()
+        with self.assertRaisesRegex(ValueError, r"missing \{.*windows-arm64\.zip"):
             self.assemble()
         self.assertFalse(self.bundle.exists())
 
     def test_wrong_report(self):
-        report = self.files[0].parent / report_name(PORTABLE)
+        report = self.arm_archive.parent / report_name(PORTABLE)
         original = json.loads(report.read_bytes())
         for field in ("version", "target", "commit", "filename", "kind"):
             report.write_text(json.dumps({**original, field: "other"}))
@@ -142,8 +146,12 @@ class BundleTests(unittest.TestCase):
         files = self.assemble(signed=self.signed)
         note = (self.bundle / "notes.md").read_text(encoding="utf-8")
         before, installer = note.split("### Installer\n")
-        changelog, portable = before.split("### Portable\n")
+        intro, portable = before.split("### Portable\n")
+        changelog, windows = intro.split("### Windows downloads / Загрузки для Windows\n")
         self.assertEqual(changelog.strip(), release.info(self.number).strip())
+        self.assertIn("System type", windows)
+        self.assertIn("Тип системы", windows)
+        self.assertEqual(windows.count("`windows-arm64.zip`"), 2)
         records = json.loads((self.bundle / "manifest.json").read_bytes())
         for record in records:
             section = portable if record["kind"] == PORTABLE else installer
