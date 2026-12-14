@@ -86,7 +86,10 @@ impl App {
         #[cfg(target_os = "macos")]
         if matches!(
             request.command,
-            Command::ToggleAudio(_) | Command::ToggleHighlight | Command::ToggleClicks
+            Command::ToggleAudio(_)
+                | Command::ToggleCursor
+                | Command::ToggleHighlight
+                | Command::ToggleClicks
         ) {
             self.menu_state.invalidate();
             self.sync_menu(el);

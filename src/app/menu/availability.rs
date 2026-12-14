@@ -45,6 +45,7 @@ impl Availability {
                 free || self.safe_settings && recording.is_some_and(|s| s.stage == Stage::Capturing)
             }
             ToggleAudio(_) => self.busy != Occupied::Binding,
+            ToggleCursor => self.busy != Occupied::Binding && recording.is_none(),
             ToggleHighlight | ToggleClicks => {
                 self.busy != Occupied::Binding
                     && recording.is_none_or(|s| s.stage == Stage::Capturing)

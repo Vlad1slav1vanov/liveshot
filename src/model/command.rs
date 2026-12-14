@@ -21,6 +21,8 @@ pub enum Command {
     #[cfg(any(windows, target_os = "macos"))]
     ToggleAudio(super::AudioInput),
     #[cfg(any(windows, target_os = "macos"))]
+    ToggleCursor,
+    #[cfg(any(windows, target_os = "macos"))]
     ToggleHighlight,
     #[cfg(any(windows, target_os = "macos"))]
     ToggleClicks,

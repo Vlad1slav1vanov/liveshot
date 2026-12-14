@@ -77,6 +77,12 @@ pub(super) fn build(ctx: &Context, labels: [Option<&str>; SHORTCUT_COUNT], notic
             "GIF и видео"
         };
         menu.rows.push(header(label.into()));
+        if !capturing {
+            menu.rows.push(Row {
+                checked: Some(ctx.show_cursor),
+                ..item(ToggleCursor, "Записывать курсор")
+            });
+        }
         if !ctx.show_cursor {
             menu.rows
                 .push(header("Эффекты приостановлены до записи с курсором".into()));

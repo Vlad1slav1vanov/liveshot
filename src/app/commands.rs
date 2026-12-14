@@ -33,6 +33,7 @@ impl App {
             use crate::settings::ProfileChange;
             let change = match cmd {
                 Command::ToggleAudio(input) => Some(ProfileChange::Audio(input)),
+                Command::ToggleCursor => Some(ProfileChange::Cursor),
                 Command::ToggleHighlight => Some(ProfileChange::HighlightCursor),
                 Command::ToggleClicks => Some(ProfileChange::ShowClicks),
                 Command::RetryClicks => return self.active_recording.retry_clicks(),

@@ -70,6 +70,8 @@ Press Ctrl+Alt+C or choose Color picker (Пипетка) to freeze all displays.
 
 ## Record and stop
 
+Before recording a GIF or MP4, open the Liveshot menu from the Windows system tray or macOS menu bar. Under GIF and video (GIF и видео), check or clear Record cursor (Записывать курсор) next to the cursor effects. The menu and Settings → Recording share the same saved choice. Liveshot uses it when you confirm a recording.
+
 | Output | Start | Stop without a shortcut |
 |---|---|---|
 | Silent looping GIF | Записать GIF, select an area, click the red circle | Square Stop button or Остановить GIF |
@@ -82,7 +84,7 @@ The timer and Stop normally sit outside the area or on another display. If neces
 
 **Change effects while recording.** Turn on Show clicks in the menu halfway through a GIF. Rings appear from the next frame and earlier frames stay unchanged. The setting carries over to MP4 and survives a restart. You can also use settings on a free second monitor. If the OS blocks mouse events, restore access and choose Retry (Повторить подключение) in the menu. The recording continues.
 
-The panel shows the current MP4 audio sources. Changing sources or cursor visibility during capture affects the next recording. MP4 uses H.264 at a target 30 fps. Enabled sources share one AAC track. With both off, the file has video only. Windows N needs the Media Feature Pack. If Windows cannot capture MP4 without the pointer, turn on Record cursor and retry. This setting does not hide the desktop pointer.
+The panel shows the current MP4 audio sources. Changing audio sources or cursor visibility in Settings during capture affects the next recording. MP4 uses H.264 at a target 30 fps. Enabled sources share one AAC track. With both off, the file has video only. Windows N needs the Media Feature Pack. If Windows cannot capture MP4 without the pointer, turn on Record cursor and retry. This setting does not hide the desktop pointer.
 
 ## Find the result
 

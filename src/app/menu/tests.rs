@@ -6,7 +6,7 @@ use super::{
 use crate::{
     model::Command,
     recording::{Stage, Status},
-    settings::{SHORTCUT_COUNT, SHORTCUTS},
+    settings::{SHORTCUT_COUNT, SHORTCUTS, Settings},
 };
 
 fn context(busy: Occupied, status: Option<&Status>) -> Context {
@@ -64,6 +64,97 @@ fn unavailable_binding_keeps_gif_in_the_menu_without_advertising_a_key() {
 }
 
 #[test]
+fn cursor_checkmark_reflects_the_profile_in_the_effects_group() {
+    use Command::{ToggleCursor, ToggleHighlight};
+    let labels = [None; SHORTCUT_COUNT];
+    let mut menu = State::default();
+    let mut ctx = context(Occupied::Free, None);
+    ctx.show_cursor = Settings::default().show_cursor;
+    menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+
+    let rows = &menu.view.rows;
+    let cursor = rows
+        .iter()
+        .position(|row| row.action == Some(ToggleCursor))
+        .unwrap();
+    assert_eq!(rows[cursor - 1].label, "GIF и видео");
+    assert_eq!(rows[cursor].label, "Записывать курсор");
+    assert_eq!(rows[cursor].checked, Some(true));
+    assert_eq!(rows[cursor + 1].action, Some(ToggleHighlight));
+
+    let revision = menu.view.revision;
+    ctx.show_cursor = false;
+    menu.sync(ctx, labels, "", |_| Ok(())).unwrap();
+    assert!(!menu.accepts(revision, ToggleCursor));
+    assert!(menu.accepts(menu.view.revision, ToggleCursor));
+    let rows = &menu.view.rows;
+    assert_eq!(rows[cursor].checked, Some(false));
+    assert!(rows[cursor + 1].label.contains("приостановлены"));
+    assert_eq!(rows[cursor + 2].action, Some(ToggleHighlight));
+}
+
+#[test]
+fn cursor_save_failure_keeps_the_committed_checkmark_and_preserves_effects_on_retry() {
+    use crate::{app::recording::Recording, controls::tray::View, settings::ProfileChange};
+
+    let labels = [None; SHORTCUT_COUNT];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut profile = Settings {
+        highlight_cursor: true,
+        show_clicks: true,
+        ..Default::default()
+    };
+    profile.write(&path).unwrap();
+    let mut recording = Recording::default();
+    let mut menu = State::default();
+    let mut ctx = context(Occupied::Free, None);
+    ctx.show_cursor = profile.show_cursor;
+    ctx.highlight_cursor = profile.highlight_cursor;
+    ctx.show_clicks = profile.show_clicks;
+    menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+
+    let error = recording
+        .save_preference(&mut profile, dir.path(), ProfileChange::Cursor)
+        .unwrap_err();
+    menu.profile_error = format!("{error:#}");
+    ctx.show_cursor = profile.show_cursor;
+    menu.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
+    let checked = |view: &View| {
+        view.rows
+            .iter()
+            .find(|row| row.action == Some(Command::ToggleCursor))
+            .and_then(|row| row.checked)
+    };
+    assert_eq!(checked(&menu.view), Some(true));
+    assert!(
+        menu.view
+            .rows
+            .iter()
+            .any(|row| row.label == menu.profile_error)
+    );
+    assert_eq!(profile, Settings::load(&path).unwrap());
+
+    #[cfg(target_os = "macos")]
+    {
+        menu.invalidate();
+        let mut published_checkmark = None;
+        menu.sync(ctx, labels, "", |view| {
+            published_checkmark = checked(view);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(published_checkmark, Some(true));
+    }
+
+    recording
+        .save_preference(&mut profile, &path, ProfileChange::Cursor)
+        .unwrap();
+    let saved = Settings::load(&path).unwrap();
+    assert!(!saved.show_cursor && saved.highlight_cursor && saved.show_clicks);
+}
+
+#[test]
 fn only_idle_starts_capture_and_only_current_session_can_stop() {
     use Command::*;
     let mut menu = State::default();
@@ -95,6 +186,10 @@ fn only_idle_starts_capture_and_only_current_session_can_stop() {
         }
         assert!(menu.accepts(menu.view.revision, Quit));
         assert!(!menu.accepts(menu.view.revision, StopGif));
+        assert_eq!(
+            menu.accepts(menu.view.revision, ToggleCursor),
+            occupied != Occupied::Binding
+        );
     }
     for is_gif in [true, false] {
         for stage in [
@@ -121,6 +216,17 @@ fn only_idle_starts_capture_and_only_current_session_can_stop() {
             );
             assert!(!menu.accepts(rev, if is_gif { StopVideo } else { StopGif }));
             assert!(!menu.accepts(rev, Area) && !menu.accepts(rev, Video));
+            assert!(
+                !context(Occupied::Free, Some(&status))
+                    .gate
+                    .allows(ToggleCursor, true)
+            );
+            assert!(
+                menu.view
+                    .rows
+                    .iter()
+                    .all(|row| row.action != Some(ToggleCursor))
+            );
             if stage == Stage::Capturing {
                 assert!(menu.view.title.contains("01:05"));
                 assert_eq!(menu.view.rows[0].label.contains("F8"), is_gif);
