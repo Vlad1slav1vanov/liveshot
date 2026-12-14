@@ -63,6 +63,7 @@ const fn audio(compact: bool) -> [Item; 2] {
 pub(super) struct Commands {
     pub modes: &'static [Item],
     pub audio: &'static [Item],
+    pub highlight: Option<Item>,
     pub actions: &'static [Item],
 }
 
@@ -87,6 +88,7 @@ pub(super) fn commands(mode: CaptureMode, _selected: bool, _compact: bool) -> Co
             Commands {
                 modes,
                 audio: &[],
+                highlight: None,
                 actions: ACTIONS,
             }
         }
@@ -104,6 +106,7 @@ pub(super) fn commands(mode: CaptureMode, _selected: bool, _compact: bool) -> Co
             Commands {
                 modes,
                 audio: &[],
+                highlight: None,
                 actions: ACTIONS,
             }
         }
@@ -118,6 +121,11 @@ pub(super) fn commands(mode: CaptureMode, _selected: bool, _compact: bool) -> Co
             Commands {
                 modes,
                 audio: if _compact { &ICONS } else { &AUDIO },
+                highlight: _selected.then_some(Item::output(
+                    Action::Command(Command::ToggleHighlight),
+                    "Подсвечивать курсор",
+                    196.,
+                )),
                 actions: ACTIONS,
             }
         }

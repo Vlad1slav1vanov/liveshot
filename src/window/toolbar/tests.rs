@@ -36,9 +36,7 @@ fn recording_at_each_screen_corner_accepts_click_enter_and_space() {
         let hit = target_at(&targets, point).unwrap();
         assert!(matches!(state.press(Some(hit)), Press::Control));
         assert_eq!(state.release(Some(hit.action)), Some(Action::RecordVideo));
-        state.keyboard_focus(Some(Action::Command(Command::ToggleAudio(
-            AudioInput::System,
-        ))));
+        state.keyboard_focus(Some(Action::Command(Command::ToggleHighlight)));
         editor_key(&targets, &mut state, NamedKey::ArrowRight, false, false);
         for key in [NamedKey::Enter, NamedKey::Space] {
             assert_eq!(
@@ -49,6 +47,82 @@ fn recording_at_each_screen_corner_accepts_click_enter_and_space() {
                 editor_key(&targets, &mut state, key, false, true),
                 crate::window::KeyOutcome::Consumed
             );
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn video_highlight_shows_saved_and_suspended_states_and_accepts_input() {
+    use crate::window::KeyOutcome;
+    use crate::window::controls::{Interaction, Press, editor_key, target_at};
+    use crate::{capture::Capture, model::Point};
+    use winit::keyboard::NamedKey;
+
+    let mut editor = Editor::new(Capture {
+        pixels: Pixmap::new(1, 1).unwrap(),
+        display: None,
+        selected: true,
+    });
+    let toggle = Action::Command(Command::ToggleHighlight);
+    for scale in [1., 1.25, 1.5, 2.] {
+        for (width, height) in [(640., 360.), (1920., 1080.)] {
+            let window = Rect::from_xywh(0., 0., width * scale, height * scale).unwrap();
+            let selection = Rect::from_xywh(0., 0., 120. * scale, 80. * scale);
+            let bar = |editor: &Editor, selection| {
+                Toolbar::layout(editor, selection, None, window, scale, &[])
+            };
+            editor.set_mode(CaptureMode::Video);
+            assert!(
+                !bar(&editor, None)
+                    .targets()
+                    .any(|target| target.action == toggle)
+            );
+            for (saved, show_cursor) in [(false, true), (true, true), (true, false)] {
+                editor.highlight_cursor = saved;
+                editor.show_cursor = show_cursor;
+                let toolbar = bar(&editor, selection);
+                let button = toolbar
+                    .buttons()
+                    .find(|button| button.target.action == toggle)
+                    .unwrap();
+                assert_eq!(button.label, "Подсвечивать курсор");
+                assert_eq!(button.caption.is_some(), !show_cursor);
+                assert_eq!(button.selected, saved);
+                let targets: Vec<_> = toolbar.targets().collect();
+                let r = button.target.bounds;
+                let point = Point::new(r.x() + r.width() / 2., r.y() + r.height() / 2.);
+                let mut state = Interaction::default();
+                let hit = target_at(&targets, point).unwrap();
+                assert_eq!(hit.action, toggle);
+                assert!(matches!(state.press(Some(hit)), Press::Control));
+                assert_eq!(state.release(Some(hit.action)), Some(toggle));
+                for input in [AudioInput::Microphone, AudioInput::System] {
+                    assert!(targets.iter().any(|target| {
+                        target.action == Action::Command(Command::ToggleAudio(input))
+                            && target.enabled
+                    }));
+                }
+                assert!(
+                    targets
+                        .iter()
+                        .any(|target| target.action == Action::RecordVideo && target.enabled)
+                );
+                state.keyboard_focus(Some(Action::Command(Command::ToggleAudio(
+                    AudioInput::System,
+                ))));
+                assert_eq!(
+                    editor_key(&targets, &mut state, NamedKey::ArrowRight, false, false),
+                    KeyOutcome::Redraw
+                );
+                assert_eq!(state.focus, Some(toggle));
+                for key in [NamedKey::Enter, NamedKey::Space] {
+                    assert_eq!(
+                        editor_key(&targets, &mut state, key, false, false),
+                        KeyOutcome::Action(toggle)
+                    );
+                }
+            }
         }
     }
 }
@@ -161,10 +235,15 @@ fn mode_targets_stay_fixed_with_and_without_annotations() {
                             .filter(|t| t.group == Some(Group::Output))
                             .map(|t| t.bounds)
                             .collect();
-                        assert_eq!(bounds.len(), 4);
+                        assert_eq!(bounds.len(), 5);
                         assert_eq!(bounds[0].top(), bounds[1].top());
-                        assert!(bounds[1].bottom() < bounds[2].top());
-                        assert_eq!(bounds[2].top(), bounds[3].top());
+                        if menu.height() >= 136. * bar.scale {
+                            assert!(bounds[1].bottom() < bounds[2].top());
+                        } else {
+                            assert_eq!(bounds[1].top(), bounds[2].top());
+                        }
+                        assert!(bounds[2].bottom() < bounds[3].top());
+                        assert_eq!(bounds[3].top(), bounds[4].top());
                     }
                 }
             }

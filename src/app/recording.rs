@@ -11,7 +11,8 @@ use crate::{
         Saved, SessionId, Stage, Status,
         mp4::{Cancelled, Target},
     },
-    window::recording::{Hud, Placement},
+    settings::ProfileChange,
+    window::recording::{Highlight, Hud, HudAction, Placement},
 };
 use anyhow::Result;
 use session::{Run, Source};
@@ -50,9 +51,8 @@ impl Recording {
         &mut self,
         profile: &mut crate::settings::Settings,
         path: &std::path::Path,
-        change: crate::settings::ProfileChange,
+        change: ProfileChange,
     ) -> Result<()> {
-        use crate::settings::ProfileChange;
         let effect = matches!(
             change,
             ProfileChange::HighlightCursor | ProfileChange::ShowClicks
@@ -183,6 +183,10 @@ impl App {
             self.keys.as_ref().and_then(|k| k.active_label(shortcut)),
             self.settings.theme,
         );
+        run.hud.set_highlight(Highlight {
+            checked: self.settings.highlight_cursor,
+            suspended: !run.controls.cursor,
+        });
         match run.tick(el, &self.proxy, Instant::now(), self.tray.is_some()) {
             Ok(next) => next,
             Err(error) => {
@@ -201,11 +205,34 @@ impl App {
         let Recording::Active(run) = &mut self.active_recording else {
             return false;
         };
-        let Some(stop) = run.hud.event(id, event) else {
+        let Some(action) = run.hud.event(id, event) else {
             return false;
         };
-        if stop {
-            self.stop_recording(el, false);
+        match action {
+            HudAction::Stop => self.stop_recording(el, false),
+            HudAction::ToggleHighlight
+                if run.clock.stage == Stage::Capturing
+                    && !run.is_gif()
+                    && run.placement.has_region() =>
+            {
+                let result = self.active_recording.save_preference(
+                    &mut self.settings,
+                    &self.config,
+                    ProfileChange::HighlightCursor,
+                );
+                if let Recording::Active(run) = &mut self.active_recording {
+                    run.hud.set_highlight_error(result.is_err());
+                }
+                match result {
+                    Ok(()) => {
+                        self.menu_state.profile_error.clear();
+                        self.notice.clear();
+                        self.redraw();
+                    }
+                    Err(error) => eprintln!("{error:#}"),
+                }
+            }
+            HudAction::Handled | HudAction::ToggleHighlight => {}
         }
         true
     }

@@ -69,11 +69,14 @@ fn prepared_picture_owns_its_effects_and_restores_odd_edges() {
     let start = Instant::now();
     let mut source = Frame::new(IntSize::from_wh(601, 401).unwrap(), None).unwrap();
     let mut sample = Sample {
-        pointer: Some((600, 400)),
         scale: 1.0,
         ..Default::default()
     };
     let mut pending = Pending::new(&mut source, &sample, start);
+    assert!(pending.frame.pixels.iter().all(|&v| v == 0));
+    sample.pointer = Some((600, 400));
+    assert!(pending.frame.pixels.iter().all(|&v| v == 0));
+    pending.prepare(None, &sample, start + Duration::from_millis(33));
     let thumbnail = preview_frame(&pending.frame).unwrap();
     sample.pointer = None;
     source.pixels.fill(32);
@@ -83,7 +86,7 @@ fn prepared_picture_owns_its_effects_and_restores_odd_edges() {
     for i in [end - 4, end - 8, end - stride - 4, end - stride - 8] {
         assert_eq!(&pending.frame.pixels[i..i + 4], yellow);
     }
-    pending.prepare(None, &sample, start + Duration::from_millis(33));
+    pending.prepare(None, &sample, start + Duration::from_millis(66));
     assert!(pending.frame.pixels.iter().all(|&v| v == 0));
     assert_eq!(
         thumbnail.data().last_chunk::<4>().unwrap(),
@@ -92,7 +95,7 @@ fn prepared_picture_owns_its_effects_and_restores_odd_edges() {
     pending.prepare(
         Some(&mut source),
         &sample,
-        start + Duration::from_millis(66),
+        start + Duration::from_millis(99),
     );
     assert!(pending.frame.pixels.iter().all(|&v| v == 32));
 }

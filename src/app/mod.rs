@@ -225,6 +225,8 @@ impl App {
             #[cfg(any(windows, target_os = "macos"))]
             {
                 editor.audio = self.settings.audio;
+                editor.highlight_cursor = self.settings.highlight_cursor;
+                editor.show_cursor = self.settings.show_cursor;
             }
             ui.present_editor(editor, &self.notice)?;
         } else {

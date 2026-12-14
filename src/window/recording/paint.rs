@@ -1,4 +1,4 @@
-use super::{Fonts, Part, Stage, Status, Zone};
+use super::{Fonts, Highlight, Part, Stage, Status, Zone};
 use crate::model::Point;
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Rect, Transform};
 #[derive(Clone, Copy)]
@@ -8,6 +8,8 @@ pub(super) struct Appearance<'a> {
     pub(super) pressed: bool,
     pub(super) focused: bool,
     pub(super) hint: Option<&'a str>,
+    pub(super) highlight: Highlight,
+    pub(super) highlight_error: bool,
 }
 
 fn fill(canvas: &mut Pixmap, rect: Option<Rect>, rgb: [u8; 3]) {
@@ -37,6 +39,8 @@ pub(super) fn draw(
         pressed,
         focused,
         hint,
+        highlight,
+        highlight_error,
     } = appearance;
     let (background, ink, muted, edge) = if dark {
         (
@@ -73,7 +77,9 @@ pub(super) fn draw(
     } else {
         0.
     };
-    fill(canvas, Rect::from_xywh(side, 0., scale, height), edge);
+    if zone.part != Part::Highlight {
+        fill(canvas, Rect::from_xywh(side, 0., scale, height), edge);
+    }
     if finished {
         fill(
             canvas,
@@ -82,6 +88,76 @@ pub(super) fn draw(
         );
     }
     let format = if status.is_gif { "GIF" } else { "MP4" };
+    if zone.part == Part::Highlight {
+        let tint = match (dark, hover, pressed, highlight.checked) {
+            (true, _, true, _) => [51, 72, 100],
+            (true, _, _, true) | (true, true, _, _) => [62, 85, 117],
+            (false, _, true, _) => [188, 212, 247],
+            (false, _, _, true) | (false, true, _, _) => [218, 233, 255],
+            _ => background,
+        };
+        fill(
+            canvas,
+            Rect::from_xywh(scale, 7. * scale, width - 2. * scale, height - 14. * scale),
+            tint,
+        );
+        let (x, y) = (width / 2., height / 2.);
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        if highlight.checked
+            && let Some(circle) = PathBuilder::from_circle(x, y, 10. * scale)
+        {
+            paint.set_color_rgba8(247, 185, 42, 255);
+            canvas.fill_path(
+                &circle,
+                &paint,
+                tiny_skia::FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        }
+        let mut pointer = PathBuilder::new();
+        pointer.move_to(x - 4. * scale, y - 7. * scale);
+        pointer.line_to(x + 6. * scale, y + 2. * scale);
+        pointer.line_to(x + scale, y + 2. * scale);
+        pointer.line_to(x - 4. * scale, y + 7. * scale);
+        pointer.close();
+        if let Some(pointer) = pointer.finish() {
+            let ink = if highlight.checked { [36, 32, 24] } else { ink };
+            paint.set_color_rgba8(ink[0], ink[1], ink[2], 255);
+            canvas.fill_path(
+                &pointer,
+                &paint,
+                tiny_skia::FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        }
+        if highlight_error {
+            let red = if dark { [255, 143, 148] } else { [169, 40, 58] };
+            fill(
+                canvas,
+                Rect::from_xywh(x + 10. * scale, y + 3. * scale, 2. * scale, 6. * scale),
+                red,
+            );
+            fill(
+                canvas,
+                Rect::from_xywh(x + 10. * scale, y + 11. * scale, 2. * scale, 2. * scale),
+                red,
+            );
+        } else if highlight.suspended {
+            for dx in [9., 13.] {
+                fill(
+                    canvas,
+                    Rect::from_xywh(x + dx * scale, y + 7. * scale, 2. * scale, 6. * scale),
+                    ink,
+                );
+            }
+        }
+        return;
+    }
     if zone.part == Part::Button {
         if finished {
             return;

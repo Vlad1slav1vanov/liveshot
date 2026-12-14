@@ -38,19 +38,28 @@ fn escape_cancels_only_the_countdown_and_repeated_keys_are_ignored() {
 #[test]
 fn drag_out_or_focus_loss_cancels_a_press_and_a_click_stops_once() {
     use ElementState::{Pressed, Released};
+    use HudAction::{Handled, Stop, ToggleHighlight};
+    use Part::{Button, Highlight};
     let mut hud = Hud::new(false);
-    hud.pointer(true);
-    assert!(!hud.button(Released));
-    assert!(!hud.button(Pressed));
-    hud.pointer(false);
-    hud.pointer(true);
-    assert!(!hud.button(Released));
-    assert!(!hud.button(Pressed));
-    assert!(hud.button(Released));
-    assert!(!hud.button(Released));
-    assert!(!hud.button(Pressed));
+    hud.pointer(Button, true);
+    assert_eq!(hud.button(Button, Released), Handled);
+    assert_eq!(hud.button(Button, Pressed), Handled);
+    hud.pointer(Button, false);
+    hud.pointer(Button, true);
+    assert_eq!(hud.button(Button, Released), Handled);
+    assert_eq!(hud.button(Button, Pressed), Handled);
+    assert_eq!(hud.button(Button, Released), Stop);
+    assert_eq!(hud.button(Button, Released), Handled);
+    assert_eq!(hud.button(Highlight, Pressed), Handled);
+    hud.pointer(Button, true);
+    assert_eq!(hud.button(Button, Released), Handled);
+    hud.pointer(Highlight, true);
+    assert_eq!(hud.button(Highlight, Released), Handled);
+    assert_eq!(hud.button(Highlight, Pressed), Handled);
+    assert_eq!(hud.button(Highlight, Released), ToggleHighlight);
+    assert_eq!(hud.button(Highlight, Pressed), Handled);
     hud.hide();
-    assert!(!hud.button(Released));
+    assert_eq!(hud.button(Highlight, Released), Handled);
 }
 
 #[test]
@@ -78,7 +87,7 @@ fn retina_snaps_native_windows_outward_but_keeps_the_odd_source_rectangle() {
     let mut placement = Placement::new(2, Some(region));
     placement.check(Some(display)).unwrap();
     let zones = layout(&placement, &[display], &status(Stage::Capturing), true);
-    assert_eq!(zones.len(), 6);
+    assert_eq!(zones.len(), 7);
     for z in zones {
         let rect = z.rect;
         assert_eq!(rect.x() % 2, 0);
@@ -169,7 +178,7 @@ fn large_areas_use_another_monitor_or_menu_only() {
         p.check(Some(a)).unwrap();
         let status = status(Stage::Capturing);
         let zones = layout(&p, &[a, b], &status, true);
-        assert_eq!(zones.len(), 2);
+        assert_eq!(zones.len(), if region.is_some() { 3 } else { 2 });
         assert!(zones.iter().all(|z| z.display == b));
         assert!(layout(&p, &[a], &status, true).is_empty());
         assert!(p.check(None).is_err());
@@ -189,8 +198,74 @@ fn only_countdown_can_cover_target_and_border_is_independent() {
             .iter()
             .any(|z| z.rect.intersect(&p.area().unwrap()).is_some())
     );
-    assert_eq!(layout(&p, &[a], &status(Stage::Capturing), false).len(), 2);
-    assert_eq!(layout(&p, &[a], &status(Stage::Capturing), true).len(), 6);
+    assert_eq!(layout(&p, &[a], &status(Stage::Capturing), false).len(), 3);
+    assert_eq!(layout(&p, &[a], &status(Stage::Capturing), true).len(), 7);
+}
+
+#[test]
+fn area_video_highlight_appears_with_the_first_frame_and_keeps_stop_in_place() {
+    let a = screen(1, 0, 1440, 900, 1.25);
+    let mut placement = Placement::new(1, IntRect::from_xywh(100, 100, 900, 600));
+    placement.check(Some(a)).unwrap();
+    let preparing = layout(&placement, &[a], &status(Stage::Starting), true);
+    let stop = preparing
+        .iter()
+        .find(|zone| zone.part == Part::Button)
+        .unwrap();
+    assert!(!preparing.iter().any(|zone| zone.part == Part::Highlight));
+
+    let mut capture = status(Stage::Capturing);
+    for timer in [None, Some("01:23:45".into())] {
+        capture.timer = timer;
+        let zones = layout(&placement, &[a], &capture, true);
+        let highlight = zones
+            .iter()
+            .find(|zone| zone.part == Part::Highlight)
+            .unwrap();
+        assert!(zones.contains(stop));
+        assert_eq!(highlight.rect.right(), stop.rect.left());
+        assert!(
+            highlight
+                .rect
+                .intersect(&placement.area().unwrap())
+                .is_none()
+        );
+    }
+    capture.is_gif = true;
+    assert!(
+        !layout(&placement, &[a], &capture, true)
+            .iter()
+            .any(|zone| zone.part == Part::Highlight)
+    );
+    let finishing = status(Stage::Finishing {
+        exit_requested: false,
+    });
+    assert!(
+        layout(&placement, &[a], &finishing, true)
+            .iter()
+            .all(|zone| !zone.part.interactive())
+    );
+}
+
+#[test]
+fn highlight_changes_dirty_the_panel_without_a_timer_tick() {
+    let mut hud = Hud::new(false);
+    hud.status = Some(status(Stage::Capturing));
+    hud.set_highlight(Highlight {
+        checked: true,
+        suspended: true,
+    });
+    assert!(hud.dirty);
+    assert!(hud.highlight.checked && hud.highlight.suspended);
+    hud.dirty = false;
+    hud.set_highlight_error(true);
+    assert!(hud.dirty);
+    assert!(hud.highlight.checked);
+    hud.set_highlight(Highlight {
+        checked: false,
+        suspended: true,
+    });
+    assert!(!hud.highlight_error);
 }
 
 #[test]
@@ -238,6 +313,8 @@ fn measure_hud_timer() {
         pressed: false,
         focused: false,
         hint: None,
+        highlight: self::Highlight::default(),
+        highlight_error: false,
     };
     for (z, p) in zones.iter().zip(&mut warmed) {
         draw(p, *z, &mut hud.fonts, &current, appearance);

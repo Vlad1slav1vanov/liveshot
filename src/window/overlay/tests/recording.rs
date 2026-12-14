@@ -245,10 +245,12 @@ fn video_menu_uses_visible_targets_and_drops_them_on_mode_change() {
     let video = Action::Edit(EditAction::Mode(CaptureMode::Video));
     let microphone = Action::Command(Command::ToggleAudio(AudioInput::Microphone));
     let system = Action::Command(Command::ToggleAudio(AudioInput::System));
+    let highlight = Action::Command(Command::ToggleHighlight);
     state.keyboard_focus(Some(video));
     for (key, backwards, expected) in [
         (NamedKey::Tab, false, microphone),
         (NamedKey::ArrowRight, false, system),
+        (NamedKey::ArrowRight, false, highlight),
         (NamedKey::ArrowRight, false, Action::RecordVideo),
         (NamedKey::ArrowRight, false, Action::Close),
         (NamedKey::ArrowLeft, false, Action::RecordVideo),
@@ -271,7 +273,7 @@ fn video_menu_uses_visible_targets_and_drops_them_on_mode_change() {
     state.reconcile(&targets);
     assert_eq!((state.focus, state.pressed), (None, None));
     assert_eq!(state.release(hit(&targets, point)), None);
-    for hidden in [microphone, system, Action::RecordVideo] {
+    for hidden in [microphone, system, highlight, Action::RecordVideo] {
         assert!(!targets.iter().any(|target| target.action == hidden));
     }
 }

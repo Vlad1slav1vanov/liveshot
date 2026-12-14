@@ -11,6 +11,57 @@ fn panel_states_are_distinct_and_time_and_audio_fit() {
     sheet(false, "LIVESHOT_RECORDING_PANEL_SHEET_LIGHT");
 }
 
+#[test]
+fn highlight_button_distinguishes_saved_on_and_suspended_in_either_theme() {
+    let mut fonts = Fonts::default();
+    for scale in [1.25, 2.] {
+        let display = Display {
+            id: 1,
+            scale,
+            bounds: IntRect::from_xywh(0, 0, 1800, 1200).unwrap(),
+        };
+        let mut placement = Placement::new(1, IntRect::from_xywh(200, 300, 701, 501));
+        placement.check(Some(display)).unwrap();
+        let status = Status {
+            id: 1,
+            is_gif: false,
+            stage: Stage::Capturing,
+            timer: None,
+            audio: Some(AudioSources::default()),
+        };
+        let zone = layout(&placement, &[display], &status, false)
+            .into_iter()
+            .find(|zone| zone.part == Part::Highlight)
+            .unwrap();
+        for dark in [false, true] {
+            let mut draw_button = |checked, suspended| {
+                let mut pixels = Pixmap::new(zone.rect.width(), zone.rect.height()).unwrap();
+                draw(
+                    &mut pixels,
+                    zone,
+                    &mut fonts,
+                    &status,
+                    Appearance {
+                        dark,
+                        hover: false,
+                        pressed: false,
+                        focused: false,
+                        hint: None,
+                        highlight: Highlight { checked, suspended },
+                        highlight_error: false,
+                    },
+                );
+                pixels
+            };
+            let off = draw_button(false, false);
+            let on = draw_button(true, false);
+            let paused = draw_button(true, true);
+            assert_ne!(off.data(), on.data());
+            assert_ne!(paused.data(), on.data());
+        }
+    }
+}
+
 fn sheet(dark: bool, output: &str) {
     let mut fonts = Fonts::default();
     let mut sheet = Pixmap::new(720, 960).unwrap();
@@ -53,6 +104,8 @@ fn sheet(dark: bool, output: &str) {
             controls.len(),
             if matches!(stage, Stage::Finishing { .. }) {
                 1
+            } else if stage == Stage::Capturing && !gif {
+                3
             } else {
                 2
             }
@@ -75,6 +128,11 @@ fn sheet(dark: bool, output: &str) {
                     } else {
                         "Стоп · Ctrl + Alt + R"
                     }),
+                    highlight: Highlight {
+                        checked: tip,
+                        suspended: false,
+                    },
+                    highlight_error: false,
                 },
             );
             if zone.part == Part::Label {

@@ -53,6 +53,10 @@ pub struct Editor {
     pub rect: Option<IntRect>,
     #[cfg(any(windows, target_os = "macos"))]
     pub(crate) audio: crate::settings::AudioSources,
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) highlight_cursor: bool,
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) show_cursor: bool,
     pub mode: CaptureMode,
     pub after_selection: Option<crate::settings::ShotAction>,
     selection_confirmed: bool,
@@ -81,6 +85,10 @@ impl Editor {
             rect,
             #[cfg(any(windows, target_os = "macos"))]
             audio: Default::default(),
+            #[cfg(any(windows, target_os = "macos"))]
+            highlight_cursor: false,
+            #[cfg(any(windows, target_os = "macos"))]
+            show_cursor: true,
             mode: CaptureMode::Snapshot,
             after_selection: None,
             selection_confirmed: rect.is_some(),

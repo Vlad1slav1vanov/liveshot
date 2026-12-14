@@ -277,6 +277,30 @@ fn rejected_display_check_preserves_original_selection_and_annotated_pixels() {
 }
 
 #[test]
+fn highlight_saved_before_recording_keeps_the_audio_choice_and_survives_reload() {
+    use crate::settings::ProfileChange::HighlightCursor;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("settings.json");
+    let mut profile = Settings::default();
+    profile.audio.microphone = true;
+    let mut recording = Recording::Idle;
+
+    recording
+        .save_preference(&mut profile, &path, HighlightCursor)
+        .unwrap();
+    let expected = profile.clone();
+    assert!(expected.highlight_cursor && expected.audio.microphone);
+    assert!(recording.is_idle());
+    assert_eq!(Settings::load(&path).unwrap(), expected);
+    assert!(
+        recording
+            .save_preference(&mut profile, tmp.path(), HighlightCursor)
+            .is_err()
+    );
+    assert_eq!(profile, expected);
+}
+
+#[test]
 fn effect_commit_is_shared_with_the_worker_only_on_success_and_during_capture() {
     use crate::settings::ProfileChange::{Cursor, HighlightCursor, ShowClicks};
     for format in [Format::Gif, Format::Mp4] {

@@ -53,6 +53,10 @@ impl Placement {
         self.id
     }
 
+    pub fn has_region(&self) -> bool {
+        self.region.is_some()
+    }
+
     pub(super) fn check(&mut self, current: Option<Display>) -> Result<()> {
         let display = current.context("Исходный дисплей записи отключён")?;
         ensure!(
@@ -103,7 +107,14 @@ impl Placement {
 pub(super) enum Part {
     Label,
     Button,
+    Highlight,
     Border,
+}
+
+impl Part {
+    pub(super) fn interactive(self) -> bool {
+        matches!(self, Self::Button | Self::Highlight)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -270,17 +281,32 @@ pub(super) fn layout(
             })
     };
     let mut zones: Vec<_> = panels.into_iter().flatten().collect();
-    if matches!(status.stage, Stage::Finishing { .. })
-        && let [label, button] = zones.as_mut_slice()
-    {
-        label.rect = IntRect::from_ltrb(
-            label.rect.left(),
-            label.rect.top(),
-            button.rect.right(),
-            label.rect.bottom(),
-        )
-        .unwrap_or(label.rect);
-        zones.truncate(1);
+    if let [label, button] = zones.as_mut_slice() {
+        if matches!(status.stage, Stage::Finishing { .. }) {
+            label.rect = IntRect::from_ltrb(
+                label.rect.left(),
+                label.rect.top(),
+                button.rect.right(),
+                label.rect.bottom(),
+            )
+            .unwrap_or(label.rect);
+            zones.truncate(1);
+        } else if status.stage == Stage::Capturing && !status.is_gif && placement.has_region() {
+            let rect = label.rect;
+            let split = rect.right() - label.display.px(42.);
+            if let (Some(status_rect), Some(highlight_rect)) = (
+                IntRect::from_ltrb(rect.left(), rect.top(), split, rect.bottom()),
+                IntRect::from_ltrb(split, rect.top(), rect.right(), rect.bottom()),
+            ) {
+                label.rect = status_rect;
+                let highlight = Zone {
+                    display: label.display,
+                    rect: highlight_rect,
+                    part: Part::Highlight,
+                };
+                zones.insert(1, highlight);
+            }
+        }
     }
     if border && status.stage == Stage::Capturing && placement.region.is_some() {
         zones.extend(target.border(area, status.is_gif));

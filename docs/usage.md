@@ -87,6 +87,10 @@ The timer and Stop normally sit outside the area or on another display. If neces
 
 **Change effects while recording.** Turn on Show clicks in the menu halfway through a GIF. Rings appear from the next frame and earlier frames stay unchanged. The setting carries over to MP4 and survives a restart. You can also use settings on a free second monitor. If the OS blocks mouse events, restore access and choose Retry (Повторить подключение) in the menu. The recording continues.
 
+For an area MP4, confirm the selection in Video mode and set Highlight cursor (Подсвечивать курсор) next to the audio options. The choice applies from the first frame when the pointer is inside the area, and the menu and settings show the saved choice. The Record area menu item and its assigned shortcut open the same mode.
+
+While recording the area, use the highlight button next to the timer. The button stays on the panel when the timer is hidden. If there is no room for the panel outside the capture area, use the system menu. The effect changes from the next frame, and with cursor recording off, the choice is saved for future recordings.
+
 The panel shows the current MP4 audio sources. Changing audio sources or cursor visibility in Settings during capture affects the next recording. MP4 uses H.264 at a target 30 fps. Enabled sources share one AAC track. With both off, the file has video only. Windows N needs the Media Feature Pack. If Windows cannot capture MP4 without the pointer, turn on Record cursor and retry. This setting does not hide the desktop pointer.
 
 ## Find the result

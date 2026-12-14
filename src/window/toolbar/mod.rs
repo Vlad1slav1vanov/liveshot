@@ -39,6 +39,7 @@ pub(super) struct Button {
     pub swatch: [u8; 3],
     pub width: f32,
     pub label: &'static str,
+    pub caption: Option<&'static str>,
     pub visual: Visual,
 }
 
@@ -99,7 +100,16 @@ impl Toolbar {
             Action::Edit(EditAction::Mode(mode)) => mode == editor.mode,
             #[cfg(any(windows, target_os = "macos"))]
             Action::Command(Command::ToggleAudio(input)) => editor.audio.enabled(input),
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::Command(Command::ToggleHighlight) => editor.highlight_cursor,
             _ => false,
+        };
+        let caption = match action {
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::Command(Command::ToggleHighlight) if !editor.show_cursor => {
+                Some("Подсветка приостановлена")
+            }
+            _ => None,
         };
         if let Some(slot) = self.slots.iter_mut().find(|slot| slot.is_none()) {
             *slot = Some(Button {
@@ -116,6 +126,7 @@ impl Toolbar {
                     0.
                 },
                 label,
+                caption,
                 visual: Visual::default(),
             });
         }

@@ -8,7 +8,8 @@ use tiny_skia::Rect;
 const ROW_WIDTH: f32 = 328.;
 const ROW_HEIGHT: f32 = 52.;
 const PANEL_GAP: f32 = 6.;
-const VIDEO_HEIGHT: f32 = 92.;
+const VIDEO_HEIGHT: f32 = 136.;
+const COMPACT_VIDEO_HEIGHT: f32 = 92.;
 
 fn compact_layout(window: Rect, scale: f32) -> bool {
     window.width() < 850. * scale || window.height() < 450. * scale
@@ -32,11 +33,8 @@ impl Toolbar {
             return Self::default();
         }
         let scale = scale.min(window.width() / 632.).min(window.height() / 356.);
-        let rows = commands(
-            editor.mode,
-            selection.is_some(),
-            compact_layout(window, scale),
-        );
+        let compact = compact_layout(window, scale);
+        let rows = commands(editor.mode, selection.is_some(), compact);
         let mut toolbar = Self {
             scale,
             ..Self::default()
@@ -81,12 +79,13 @@ impl Toolbar {
             toolbar.add_centered_row(editor, rows.actions, row, 6., 40.);
             row
         } else {
-            // Reserve the largest menu before looking at the selected mode.
+            // Choose the shared mode row from the compact footprint. A taller
+            // menu can use extra space when it leaves that row in place.
             let width = (ROW_WIDTH * scale).round();
-            let h = (VIDEO_HEIGHT * scale).round();
             let gap = (PANEL_GAP * scale).round();
-            let panels = column(width, row_height + gap + h)
-                .and_then(|(stack, above)| {
+            let stack = |menu_height: f32| {
+                let h = (menu_height * scale).round();
+                column(width, row_height + gap + h).and_then(|(stack, above)| {
                     let top = if above {
                         stack.bottom() - row_height
                     } else {
@@ -102,13 +101,22 @@ impl Toolbar {
                         Rect::from_xywh(stack.left(), y, width, h)?,
                     ))
                 })
-                .or_else(|| {
-                    super::placement::split_stack(window, r, width, row_height, obstacles, scale)
-                });
-            let Some((row, slot)) = panels else {
+            };
+            let panels = stack(COMPACT_VIDEO_HEIGHT).or_else(|| {
+                super::placement::split_stack(window, r, width, row_height, obstacles, scale)
+            });
+            let Some((row, mut slot)) = panels else {
                 return toolbar;
             };
-            toolbar.layout_modes(editor, &rows, row, slot);
+            if !compact
+                && let Some((expanded_row, expanded_slot)) = stack(VIDEO_HEIGHT)
+                && expanded_row == row
+            {
+                slot = expanded_slot;
+            }
+            let compact_menu = slot.height() < (VIDEO_HEIGHT * scale).round();
+            let rows = commands(editor.mode, true, compact_menu);
+            toolbar.layout_modes(editor, &rows, row, slot, compact_menu);
             row
         };
         if editor.mode == CaptureMode::Snapshot {
@@ -136,7 +144,14 @@ impl Toolbar {
         self.add_row(editor, items, x, panel.top() + top * self.scale, height);
     }
 
-    fn layout_modes(&mut self, editor: &Editor, rows: &Commands, row: Rect, slot: Rect) {
+    fn layout_modes(
+        &mut self,
+        editor: &Editor,
+        rows: &Commands,
+        row: Rect,
+        slot: Rect,
+        compact: bool,
+    ) {
         let scale = self.scale;
         self.panels[1] = Some(row);
         self.add_centered_row(editor, rows.modes, row, 6., 40.);
@@ -165,16 +180,23 @@ impl Toolbar {
         };
         let Some(menu) = menu else { return };
         self.menu = Some(menu);
-        if rows.audio.is_empty() {
-            self.add_centered_row(editor, rows.actions, menu, 6., 40.);
-        } else {
-            let height = if menu.height() < (VIDEO_HEIGHT * scale).round() {
-                32.
-            } else {
-                40.
-            };
+        if let (Some(highlight), [mic, system]) = (rows.highlight, rows.audio) {
+            if compact {
+                let height = if menu.height() < (COMPACT_VIDEO_HEIGHT * scale).round() {
+                    32.
+                } else {
+                    40.
+                };
+                self.add_centered_row(editor, &[*mic, *system, highlight], menu, 4., height);
+                self.add_centered_row(editor, rows.actions, menu, height + 8., height);
+                return;
+            }
+            let height = 40.;
             self.add_centered_row(editor, rows.audio, menu, 4., height);
-            self.add_centered_row(editor, rows.actions, menu, height + 8., height);
+            self.add_centered_row(editor, &[highlight], menu, 48., height);
+            self.add_centered_row(editor, rows.actions, menu, 92., height);
+        } else {
+            self.add_centered_row(editor, rows.actions, menu, 6., 40.);
         }
     }
 

@@ -143,6 +143,8 @@ impl Tooltip {
                 crate::model::AudioInput::System,
             )) => "Системный звук",
             #[cfg(any(windows, target_os = "macos"))]
+            Action::Command(crate::model::Command::ToggleHighlight) => "Подсвечивать курсор",
+            #[cfg(any(windows, target_os = "macos"))]
             Action::Edit(Edit::Mode(CaptureMode::Snapshot)) => "Снимок области",
             #[cfg(any(windows, target_os = "macos"))]
             Action::Edit(Edit::Mode(CaptureMode::Video)) => "Видео области",

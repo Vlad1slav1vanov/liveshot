@@ -1,5 +1,5 @@
-//! Capture controls use independent, undecorated windows. Only the button
-//! accepts pointer events. Native shadows are disabled so every painted pixel
+//! Capture controls use independent, undecorated windows. Only the buttons
+//! accept pointer events. Native shadows are disabled so every painted pixel
 //! belongs to one of the tested physical rectangles.
 mod input;
 #[cfg(target_os = "macos")]
@@ -11,6 +11,7 @@ mod tests;
 mod widget;
 #[cfg(windows)]
 mod windows;
+use paint::Appearance;
 pub(crate) use placement::Placement;
 use placement::{Display, Part, Zone, displays, layout};
 
@@ -25,6 +26,19 @@ use std::time::{Duration, Instant};
 use widget::Widget;
 use winit::event_loop::ActiveEventLoop;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HudAction {
+    Handled,
+    Stop,
+    ToggleHighlight,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Highlight {
+    pub(crate) checked: bool,
+    pub(crate) suspended: bool,
+}
+
 pub(crate) struct Hud {
     widgets: Vec<Widget>,
     zones: Vec<Zone>,
@@ -34,9 +48,11 @@ pub(crate) struct Hud {
     theme: Theme,
     border: bool,
     status: Option<Status>,
-    hover: Option<Instant>,
-    pressed: bool,
-    tip: bool,
+    hover: Option<(Part, Instant)>,
+    pressed: Option<Part>,
+    tip: Option<Part>,
+    highlight: Highlight,
+    highlight_error: bool,
     dirty: bool,
     moved: bool,
 }
@@ -53,8 +69,10 @@ impl Hud {
             border,
             status: None,
             hover: None,
-            pressed: false,
-            tip: false,
+            pressed: None,
+            tip: None,
+            highlight: Highlight::default(),
+            highlight_error: false,
             dirty: false,
             moved: true,
         }
@@ -64,8 +82,8 @@ impl Hud {
         self.widgets.clear();
         self.zones.clear();
         self.hover = None;
-        self.pressed = false;
-        self.tip = false;
+        self.pressed = None;
+        self.tip = None;
     }
 
     pub fn can_stop(&self) -> bool {
@@ -78,6 +96,19 @@ impl Hud {
             self.theme = theme;
             self.dirty = true;
         }
+    }
+
+    pub fn set_highlight(&mut self, highlight: Highlight) {
+        if self.highlight != highlight {
+            self.highlight = highlight;
+            self.set_highlight_error(false);
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_highlight_error(&mut self, failed: bool) {
+        self.dirty |= self.highlight_error != failed;
+        self.highlight_error = failed;
     }
 
     #[cfg(any(windows, test))]
@@ -108,41 +139,58 @@ impl Hud {
         status: Status,
         now: Instant,
     ) -> Option<Instant> {
-        let expired = self.hover.map(|at| at + Duration::from_millis(500));
-        let tip = expired.is_some_and(|at| now >= at);
-        let next = expired.filter(|at| *at > now);
+        let hover_hint = |(part, entered)| (part, entered + Duration::from_millis(500));
         let changed = self.status.as_ref() != Some(&status);
-        let label_only = (self.moved || changed)
-            && self.refresh_placement(el, placement, &status)
-            && !self.dirty
-            && self.tip == tip;
+        let stable = (self.moved || changed) && self.refresh_placement(el, placement, &status);
+        let tip = self.hover.map(hover_hint).and_then(|(part, due)| {
+            (due <= now || part == Part::Highlight && self.highlight_error).then_some(part)
+        });
+        let label_only = stable && !self.dirty && self.tip == tip;
         if changed || self.dirty || self.tip != tip {
             self.dirty = false;
-            self.tip = tip && self.hover.is_some();
-            let hint = self
-                .tip
-                .then(|| control_hint(status.stage, self.shortcut.as_deref()));
-            let result = self
-                .widgets
-                .iter_mut()
-                .filter(|w| !label_only || w.zone.part == Part::Label)
-                .try_for_each(|w| {
-                    w.paint(
-                        &mut self.fonts,
-                        &status,
-                        self.hover.is_some(),
-                        self.pressed,
-                        hint.as_deref(),
-                        self.theme,
-                    )
-                });
-            if let Err(error) = result {
-                eprintln!("Не удалось показать панель записи. {error:#}");
-                self.widgets.clear();
+            self.tip = tip;
+            let hint = match tip {
+                Some(Part::Button) => Some(control_hint(status.stage, self.shortcut.as_deref())),
+                Some(Part::Highlight) if self.highlight_error => {
+                    Some("Не удалось сохранить подсветку".into())
+                }
+                Some(Part::Highlight) if self.highlight.suspended => {
+                    Some("Подсветка приостановлена".into())
+                }
+                Some(Part::Highlight) => Some("Подсвечивать курсор".into()),
+                _ => None,
+            };
+            let mut failed_control = false;
+            self.widgets.retain_mut(|widget| {
+                let part = widget.zone.part;
+                if label_only && part != Part::Label {
+                    return true;
+                }
+                let appearance = Appearance {
+                    dark: false,
+                    hover: self.hover.is_some_and(|(hovered, _)| hovered == part),
+                    pressed: self.pressed == Some(part),
+                    focused: false,
+                    hint: hint.as_deref(),
+                    highlight: self.highlight,
+                    highlight_error: self.highlight_error,
+                };
+                if let Err(error) = widget.paint(&mut self.fonts, &status, appearance, self.theme) {
+                    eprintln!("Не удалось показать панель записи. {error:#}");
+                    failed_control |= matches!(part, Part::Label | Part::Button);
+                    return false;
+                }
+                true
+            });
+            if failed_control {
+                self.hide();
             }
             self.status = Some(status);
         }
-        next
+        self.hover
+            .map(hover_hint)
+            .map(|(_, due)| due)
+            .filter(|due| *due > now)
     }
 
     /// Returns true if the existing widgets need only a new time label.
@@ -187,25 +235,27 @@ impl Hud {
     ) {
         // In particular drop the centered countdown before the worker
         // can sample the first frame, even when panel creation fails.
-        if expired_countdown || self.zones.get(..2) != zones.get(..2) {
+        if expired_countdown {
             self.hide();
-        } else {
-            // A first frame adds borders. Keep an already pressed
-            // stop button alive until its corresponding mouse-up.
-            self.widgets
-                .retain(|w| w.zone.part != Part::Border && w.correct_position());
-            if self.widgets.len() != 2 {
-                self.hide();
-            }
         }
+        // Adding a highlight button and borders after the first frame keeps
+        // the original Stop window alive until its corresponding mouse-up.
+        self.widgets
+            .retain(|w| zones.contains(&w.zone) && w.correct_position());
+        let retained = |part| self.widgets.iter().any(|w| w.zone.part == part);
+        self.hover = self.hover.filter(|(part, _)| retained(*part));
+        self.pressed = self.pressed.filter(|&part| retained(part));
         self.zones = zones;
 
-        for zone in &self.zones[self.widgets.len()..] {
-            match Widget::new(el, *zone, countdown) {
+        for &zone in &self.zones {
+            if self.widgets.iter().any(|widget| widget.zone == zone) {
+                continue;
+            }
+            match Widget::new(el, zone, countdown) {
                 Ok(w) => self.widgets.push(w),
                 Err(error) => {
                     eprintln!("Не удалось показать панель записи. {error:#}");
-                    if zone.part != Part::Border {
+                    if matches!(zone.part, Part::Label | Part::Button) {
                         self.widgets.clear();
                         break;
                     }

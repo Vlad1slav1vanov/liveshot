@@ -51,15 +51,15 @@ impl Widget {
         if window.inner_size() != size {
             let _ = window.request_inner_size(size);
         }
-        if zone.part != Part::Button {
-            window.set_cursor_hittest(false)?;
-        } else {
+        if zone.part.interactive() {
             window.set_cursor(CursorIcon::Pointer);
+        } else {
+            window.set_cursor_hittest(false)?;
         }
         // Only the countdown button takes keyboard focus. Set up native
         // capture exclusion and pointer pass-through before the first show.
         let inactive = (!active)
-            .then(|| native::Handle::new(&window, zone.part == Part::Button))
+            .then(|| native::Handle::new(&window, zone.part.interactive()))
             .transpose()?;
         let context =
             softbuffer::Context::new(window.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -91,25 +91,13 @@ impl Widget {
         &mut self,
         fonts: &mut Fonts,
         status: &Status,
-        hover: bool,
-        pressed: bool,
-        hint: Option<&str>,
+        mut appearance: Appearance<'_>,
         theme: crate::settings::Theme,
     ) -> Result<()> {
         let r = self.zone.rect;
-        draw(
-            &mut self.pixels,
-            self.zone,
-            fonts,
-            status,
-            Appearance {
-                dark: theme.dark(self.window.theme()),
-                hover,
-                pressed,
-                focused: self.window.has_focus(),
-                hint,
-            },
-        );
+        appearance.dark = theme.dark(self.window.theme());
+        appearance.focused = self.window.has_focus();
+        draw(&mut self.pixels, self.zone, fonts, status, appearance);
         self.surface
             .resize(r.width().try_into()?, r.height().try_into()?)
             .map_err(|e| anyhow::anyhow!("{e}"))?;

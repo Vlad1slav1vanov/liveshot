@@ -223,14 +223,51 @@ pub(super) fn paint_toolbar_button(
                     bounds.bottom(),
                 );
             }
+            #[cfg(any(windows, target_os = "macos"))]
+            Action::Command(crate::model::Command::ToggleHighlight) => {
+                let box_left = bounds.left() + 10. * scale;
+                if let Some(mark) =
+                    Rect::from_xywh(box_left, center.y - 7. * scale, 14. * scale, 14. * scale)
+                {
+                    patch.rounded_rect(mark, 3. * scale, rgb(foreground));
+                    if button.selected {
+                        center_text(patch, fonts, mark, "✓", 12. * scale, color, true);
+                    } else if let Some(inner) = mark.inset(scale, scale) {
+                        patch.rounded_rect(inner, 2. * scale, rgb(color));
+                    }
+                }
+                label_bounds = Rect::from_ltrb(
+                    bounds.left() + 27. * scale,
+                    bounds.top(),
+                    bounds.right(),
+                    bounds.bottom(),
+                );
+            }
             _ => {}
         }
     }
     if let Some(r) = label_bounds {
+        let label = if let Some(caption) = button.caption {
+            if let Some(caption_bounds) = Rect::from_ltrb(r.left(), center.y, r.right(), r.bottom())
+            {
+                center_text(
+                    patch,
+                    fonts,
+                    caption_bounds,
+                    caption,
+                    11. * scale,
+                    foreground,
+                    false,
+                );
+            }
+            Rect::from_ltrb(r.left(), r.top(), r.right(), center.y).unwrap_or(r)
+        } else {
+            r
+        };
         center_text(
             patch,
             fonts,
-            r,
+            label,
             button.label,
             14. * scale,
             foreground,
