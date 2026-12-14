@@ -9,6 +9,7 @@ import zipfile
 import macos_package
 import package
 import verify_package as verifier
+import windows_package
 
 from targets import INSTALLER, PORTABLE, TARGETS
 
@@ -100,6 +101,22 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(set(archives), {PORTABLE, INSTALLER})
         with zipfile.ZipFile(archives[PORTABLE]) as portable:
             self.assertEqual(portable.read("liveshot.exe"), self.exe.read_bytes())
+
+    def test_windows_signature_prefers_pwsh_and_preserves_verification(self):
+        with patch("windows_package.shutil.which", return_value="pwsh.exe"), patch(
+            "windows_package.subprocess.check_output", return_value=" NotSigned\n"
+        ) as check:
+            self.assertEqual(windows_package.signature(self.exe), "unsigned")
+            self.assertEqual(check.call_args.args[0][0], "pwsh.exe")
+            self.assertEqual(check.call_args.kwargs["timeout"], 120)
+            self.assertEqual(check.call_args.kwargs["env"]["LIVESHOT_CHECK_FILE"], str(self.exe.resolve()))
+
+        with patch("windows_package.shutil.which", return_value=None), patch(
+            "windows_package.subprocess.check_output", return_value="HashMismatch\n"
+        ) as check:
+            with self.assertRaisesRegex(ValueError, "HashMismatch"):
+                windows_package.signature(self.exe)
+            self.assertEqual(check.call_args.args[0][0], "powershell.exe")
 
     def test_bad_packages(self):
         broken = self.root / "bad.zip"

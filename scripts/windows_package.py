@@ -22,15 +22,16 @@ def build_installer(stage, installer, number):
                     ROOT / "packaging/liveshot.iss"], check=True)
 
 
-def powershell(script, **values):
+def powershell(script, *, executable="powershell.exe", timeout=30, **values):
     script = "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " + script
-    return subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                                    script], env={**os.environ, **values}, encoding="utf-8", timeout=30).strip()
+    return subprocess.check_output([executable, "-NoProfile", "-NonInteractive", "-Command", script],
+                                   env={**os.environ, **values}, encoding="utf-8", timeout=timeout).strip()
 
 
 def signature(file):
+    executable = shutil.which("pwsh.exe") or "powershell.exe"
     status = powershell("(Get-AuthenticodeSignature -LiteralPath $env:LIVESHOT_CHECK_FILE).Status",
-                        LIVESHOT_CHECK_FILE=str(file.resolve()))
+                        executable=executable, timeout=120, LIVESHOT_CHECK_FILE=str(file.resolve()))
     if status == "NotSigned":
         return "unsigned"
     if status == "Valid":
