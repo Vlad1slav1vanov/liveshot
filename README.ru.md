@@ -10,17 +10,17 @@
 
 ## Скачать
 
-Откройте [выпуски на GitHub](https://github.com/Vlad1slav1vanov/liveshot/releases), включая предварительные версии. В разделе **Assets** выберите файл с нужным окончанием. Если архивов пока нет, воспользуйтесь [сборкой из исходников](#сборка-из-исходников).
+Откройте [выпуски на GitHub](https://github.com/Vlad1slav1vanov/liveshot/releases), включая предварительные версии. Выберите **Portable** для запуска из архива или **Installer** для установки через мастер. В выпуске 0.1.0 имена ZIP без `-portable`. Если пакетов пока нет, воспользуйтесь [сборкой из исходников](#сборка-из-исходников).
 
-| Система | Окончание имени файла | После распаковки |
+| Система | Portable | Installer |
 |---|---|---|
-| Windows x64 | `windows-x64.zip` | Запустите `liveshot.exe` |
-| macOS 14+ · Apple Silicon | `macos-arm64.zip` | Откройте `Liveshot.app` |
-| macOS 14+ · Intel | `macos-x64.zip` | Откройте `Liveshot.app` |
-| Linux x64 | `linux-x64.tar.gz` | Выполните `./bin/liveshot settings` |
-| Linux ARM64 | `linux-arm64.tar.gz` | Выполните `./bin/liveshot settings` |
+| Windows x64 | `windows-x64-portable.zip` | `windows-x64-installer.exe` |
+| macOS 14+ · Apple Silicon | `macos-arm64-portable.zip` | `macos-arm64-installer.pkg` |
+| macOS 14+ · Intel | `macos-x64-portable.zip` | `macos-x64-installer.pkg` |
+| Linux x64 | `linux-x64.tar.gz` | — |
+| Linux ARM64 | `linux-arm64.tar.gz` | — |
 
-Сверьте SHA-256 архива с `SHA256SUMS.txt` из того же выпуска. У первой сборки Windows нет подписи издателя. На macOS подпись локальная, без нотарификации Apple. Система может показать предупреждение или заблокировать запуск. Подробнее о [первом запуске и разрешениях](docs/usage.ru.md#перед-запуском) и [зависимостях Linux](docs/usage.ru.md#снимки-в-linux).
+Сверьте SHA-256 пакета с `SHA256SUMS.txt` из того же выпуска и проверьте статус подписи издателя в заметках. Подробнее об [установке и запуске](docs/usage.ru.md#установка-или-запуск-из-zip) и [зависимостях Linux](docs/usage.ru.md#снимки-в-linux).
 
 ## Быстрый старт
 

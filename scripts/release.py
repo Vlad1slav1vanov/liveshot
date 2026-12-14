@@ -8,9 +8,16 @@ import re
 import shutil
 import subprocess
 
-from targets import ROOT, TARGETS, version
+from targets import INSTALLER, PORTABLE, ROOT, TARGETS, report_name, version
 
 SUMS = "SHA256SUMS.txt"
+REPOSITORY = "Vlad1slav1vanov/liveshot"
+SIGNING_LABELS = {
+    "unsigned": "Unsigned / Без подписи",
+    "authenticode": "Authenticode",
+    "ad-hoc": "Ad hoc / Локальная подпись",
+    "developer-id-notarized": "Developer ID + notarization / Developer ID и нотарификация",
+}
 
 
 def notes(changelog, number):
@@ -56,46 +63,109 @@ def checksums(files):
     return "".join(f"{digest(path)}  {path.name}\n" for path in sorted(files, key=lambda p: p.name))
 
 
-def verify_bundle(bundle, number, commit):
+def release_notes(number, records, repository):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repository):
+        raise ValueError(f"Invalid GitHub repository: {repository}")
+    base = f"https://github.com/{repository}/releases/download/v{number}"
+    lines = [info(number).rstrip()]
+    for kind, title in ((PORTABLE, "Portable"), (INSTALLER, "Installer")):
+        lines.extend(["", f"### {title}", ""])
+        for record in sorted(records, key=lambda item: item["filename"]):
+            if record["kind"] == kind:
+                name = record["filename"]
+                lines.append(f"- [{name}]({base}/{name}) · {SIGNING_LABELS[record['signing']]}")
+    lines.extend(["", f"Verify the download against [{SUMS}]({base}/{SUMS}). "
+                  "Сверьте скачанный файл с контрольными суммами этого выпуска."])
+    return "\n".join(lines) + "\n"
+
+
+def validate_record(record, archive, target, kind, number, commit, *, public=False):
+    expected = {"target": target.triple, "kind": kind, "version": number, "commit": commit,
+                "filename": target.filename(number, kind), "sha256": digest(archive)}
+    for field, value in expected.items():
+        if record.get(field) != value:
+            raise ValueError(f"{archive.name}: incorrect {field}")
+    payload_hash = record.get("payload_sha256", "")
+    if not isinstance(payload_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", payload_hash):
+        raise ValueError(f"{archive.name}: invalid payload_sha256")
+    signing = record.get("signing")
+    if target.system == "macos":
+        allowed = {"developer-id-notarized"}
+        if not public:
+            allowed.add("ad-hoc" if kind == PORTABLE else "unsigned")
+    elif target.system == "windows":
+        allowed = {"unsigned", "authenticode"}
+    else:
+        allowed = {"unsigned"}
+    if signing not in allowed:
+        raise ValueError(f"{archive.name}: unexpected signing status {signing!r}; required {sorted(allowed)}")
+
+
+def verify_pair(records, triple):
+    if len({record["payload_sha256"] for record in records}) != 1:
+        raise ValueError(f"{triple}: Portable and Installer contain different executables")
+
+
+def target_reports(folder, target, number, commit, *, public=False):
+    exact(folder, {name for kind in target.kinds for name in (target.filename(number, kind), report_name(kind))})
+    reports = []
+    for kind in target.kinds:
+        archive = folder / target.filename(number, kind)
+        record = json.loads((folder / report_name(kind)).read_bytes())
+        validate_record(record, archive, target, kind, number, commit, public=public)
+        reports.append(record)
+    verify_pair(reports, target.triple)
+    return reports
+
+
+def verify_bundle(bundle, number, commit, *, public=False, repository=REPOSITORY):
     assets = bundle / "assets"
-    names = {target.filename(number) for target in TARGETS.values()}
-    exact(assets, names | {SUMS})
-    files = [assets / name for name in sorted(names)]
+    expected = {target.filename(number, kind): (target, kind)
+                for target in TARGETS.values() for kind in target.kinds}
+    exact(assets, set(expected) | {SUMS})
+    files = [assets / name for name in sorted(expected)]
     if (assets / SUMS).read_bytes() != checksums(files).encode():
         raise ValueError("Invalid archive or SHA256SUMS.txt")
     if (bundle / "commit.txt").read_text().strip() != commit:
         raise ValueError("Wrong revision")
-    if (bundle / "notes.md").read_text(encoding="utf-8") != info(number):
-        raise ValueError("Release notes do not match changelog")
+    records = json.loads((bundle / "manifest.json").read_bytes())
+    if len(records) != len(expected) or {record["filename"] for record in records} != set(expected):
+        raise ValueError("Invalid package manifest")
+    for record in records:
+        name = record["filename"]
+        target, kind = expected[name]
+        validate_record(record, assets / name, target, kind, number, commit, public=public)
+    for triple in TARGETS:
+        verify_pair([record for record in records if record["target"] == triple], triple)
+    if (bundle / "notes.md").read_text(encoding="utf-8") != release_notes(number, records, repository):
+        raise ValueError("Release notes do not match changelog and package manifest")
     return [*files, assets / SUMS]
 
 
-def assemble(packages, bundle, number, commit):
+def assemble(packages, bundle, number, commit, *, signed=None, repository=REPOSITORY):
     exact(packages, {"package-" + triple for triple in TARGETS})
+    if signed is not None:
+        exact(signed, {"signed-" + triple for triple, target in TARGETS.items() if target.system == "macos"})
     sources = []
+    records = []
     for triple, target in TARGETS.items():
-        folder = packages / ("package-" + triple)
-        name = target.filename(number)
-        exact(folder, {name, "report.json"})
-        report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
-        archive = folder / name
-        expected = {"target": triple, "version": number, "commit": commit,
-                    "filename": name, "sha256": digest(archive)}
-        for field, value in expected.items():
-            if report.get(field) != value:
-                raise ValueError(f"{triple}: incorrect {field}")
-        sources.append(archive)
+        folder = (signed / ("signed-" + triple) if signed is not None and target.system == "macos"
+                  else packages / ("package-" + triple))
+        for record in target_reports(folder, target, number, commit, public=signed is not None):
+            records.append(record)
+            sources.append(folder / record["filename"])
 
-    notes_text = info(number)
+    notes_text = release_notes(number, records, repository)
     bundle.mkdir()
     assets = bundle / "assets"
     assets.mkdir()
     for path in sources:
         shutil.copyfile(path, assets / path.name)
     (assets / SUMS).write_bytes(checksums(sources).encode())
+    (bundle / "manifest.json").write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
     (bundle / "notes.md").write_text(notes_text, encoding="utf-8")
     (bundle / "commit.txt").write_text(commit + "\n")
-    verify_bundle(bundle, number, commit)
+    verify_bundle(bundle, number, commit, public=signed is not None, repository=repository)
     print((assets / SUMS).read_text())
 
 
@@ -117,8 +187,8 @@ def check_upload(release, files):
         raise ValueError(f"Check draft. Missing or changed: {wrong}. Unexpected: {unexpected}")
 
 
-def draft(bundle, tag, number, commit):
-    files = verify_bundle(bundle, number, commit)
+def draft(bundle, tag, number, commit, *, repository=REPOSITORY):
+    files = verify_bundle(bundle, number, commit, public=True, repository=repository)
     if existing(tag) is not None:
         raise ValueError(f"Draft or release already exists for {tag}. Review its assets manually.")
     validate_tag(tag, number, commit)
@@ -137,6 +207,7 @@ def main():
     assemble_cmd = commands.add_parser("assemble")
     assemble_cmd.add_argument("packages", type=Path)
     assemble_cmd.add_argument("bundle", type=Path)
+    assemble_cmd.add_argument("--signed", type=Path, help="Use the final notarized macOS artifacts")
     commands.add_parser("draft").add_argument("bundle", type=Path)
     args = parser.parse_args()
     number = version()
@@ -144,7 +215,8 @@ def main():
     if os.environ.get("GITHUB_SHA", commit) != commit:
         parser.error("Checkout does not match the workflow revision")
     if args.action == "assemble":
-        assemble(args.packages, args.bundle, number, commit)
+        assemble(args.packages, args.bundle, number, commit, signed=args.signed,
+                 repository=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
         return
     if os.environ.get("GITHUB_REF_TYPE") != "tag":
         parser.error("Only run this command for a tag")
@@ -153,7 +225,7 @@ def main():
         validate_tag(tag, number, commit)
         info(number)
     else:
-        draft(args.bundle, tag, number, commit)
+        draft(args.bundle, tag, number, commit, repository=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
 
 
 if __name__ == "__main__":

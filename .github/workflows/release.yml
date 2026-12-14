@@ -10,21 +10,96 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  RUST_VERSION: 1.100.0
+  PYTHONUTF8: '1'
+
 jobs:
   version:
     runs-on: ubuntu-24.04
+    outputs:
+      macos: ${{ steps.targets.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - run: python3 scripts/release.py check-tag
+      - id: targets
+        run: echo "macos=$(python3 scripts/targets.py --macos)" >> "$GITHUB_OUTPUT"
   packages:
     needs: version
     uses: ./.github/workflows/ci.yml
 
+  sign-macos:
+    needs: [version, packages]
+    environment: release-signing
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.version.outputs.macos) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      TRIPLE: ${{ matrix.triple }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.1
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-${{ matrix.triple }}
+          path: prepared
+      - name: Prepare the verification toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rust-docs
+          rustup override set "$RUST_VERSION"
+          rustc -vV | grep -Fx "host: $TRIPLE"
+          cargo fetch --locked --target "$TRIPLE"
+      - name: Sign, notarize and verify both macOS packages
+        env:
+          MACOS_CERTIFICATES_P12: ${{ secrets.MACOS_CERTIFICATES_P12 }}
+          MACOS_CERTIFICATES_PASSWORD: ${{ secrets.MACOS_CERTIFICATES_PASSWORD }}
+          MACOS_APP_IDENTITY: ${{ secrets.MACOS_APP_IDENTITY }}
+          MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: python3 scripts/sign_macos.py "$TRIPLE" prepared signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-${{ matrix.triple }}
+          path: signed/
+          if-no-files-found: error
+
+  assemble-release:
+    needs: [packages, sign-macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signed-*
+          path: signed
+      - run: python3 scripts/release.py assemble packages bundle --signed signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-candidate
+          path: bundle/
+          if-no-files-found: error
+
   draft:
-    needs: packages
+    needs: assemble-release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -35,7 +110,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-preview
+          name: release-candidate
           path: bundle
       - name: Create a draft for manual review
         env:

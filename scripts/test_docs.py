@@ -26,8 +26,11 @@ def check_links(path, text):
 
 
 def check_table(text):
-    expected = [t.filename("V").removeprefix("liveshot-V-") for t in TARGETS.values()]
-    actual = re.findall(r"^\|[^|]+\| `([a-z0-9-]+\.(?:zip|tar\.gz))` \|", text, re.MULTILINE)
+    expected = [tuple(f"`{t.filename('V', kind).removeprefix('liveshot-V-')}`" for kind in t.kinds)
+                for t in TARGETS.values()]
+    actual = re.findall(r"^\|[^|\n]+\| (`[a-z0-9-]+\.(?:zip|tar\.gz)`) \| (`[a-z0-9-]+\.(?:pkg|exe)`|—) \|$",
+                        text, re.MULTILINE)
+    actual = [tuple(cell for cell in row if cell != "—") for row in actual]
     if sorted(expected) != sorted(actual):
         raise ValueError(f"Download table differs from release matrix: {actual}")
 
@@ -54,4 +57,4 @@ class DocumentationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing anchor"):
             check_links(path, "[demo](#no-such-section)")
         with self.assertRaisesRegex(ValueError, "matrix"):
-            check_table(path.read_text(encoding="utf-8").replace("macos-x64.zip", ""))
+            check_table(path.read_text(encoding="utf-8").replace("macos-x64-installer.pkg", ""))

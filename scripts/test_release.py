@@ -1,12 +1,15 @@
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import release
-from targets import TARGETS, version
+import sign_macos
+from targets import INSTALLER, PORTABLE, TARGETS, report_name, version
 
 
 class NotesTests(unittest.TestCase):
@@ -44,6 +47,7 @@ class BundleTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.packages = self.root / "packages"
+        self.signed = self.root / "signed"
         self.bundle = self.root / "bundle"
         self.number = version()
         self.tag = "v" + self.number
@@ -52,21 +56,37 @@ class BundleTests(unittest.TestCase):
         for triple, target in TARGETS.items():
             folder = self.packages / ("package-" + triple)
             folder.mkdir(parents=True)
-            file = folder / target.filename(self.number)
-            file.write_bytes(triple.encode())
-            self.files.append(file)
-            data = dict(version=self.number, commit=self.commit, filename=file.name,
-                        target=triple, sha256=release.digest(file))
-            (folder / "report.json").write_text(json.dumps(data))
+            for kind in target.kinds:
+                file = folder / target.filename(self.number, kind)
+                file.write_bytes(f"{triple}-{kind}".encode())
+                self.files.append(file)
+                signing = "ad-hoc" if target.system == "macos" and kind == PORTABLE else "unsigned"
+                data = dict(version=self.number, commit=self.commit, filename=file.name, kind=kind,
+                            signing=signing, target=triple, sha256=release.digest(file), payload_sha256="1" * 64)
+                (folder / report_name(kind)).write_text(json.dumps(data))
 
-    def assemble(self):
+    def prepare_signed(self):
+        for triple, target in TARGETS.items():
+            if target.system != "macos":
+                continue
+            folder = self.signed / ("signed-" + triple)
+            shutil.copytree(self.packages / ("package-" + triple), folder)
+            for kind in target.kinds:
+                archive = folder / target.filename(self.number, kind)
+                archive.write_bytes(archive.read_bytes() + b" signed")
+                report = folder / report_name(kind)
+                data = json.loads(report.read_bytes())
+                report.write_text(json.dumps({**data, "signing": "developer-id-notarized",
+                                              "sha256": release.digest(archive), "payload_sha256": "2" * 64}))
+
+    def assemble(self, *, signed=None):
         with patch("builtins.print"):
-            release.assemble(self.packages, self.bundle, self.number, self.commit)
-        return release.verify_bundle(self.bundle, self.number, self.commit)
+            release.assemble(self.packages, self.bundle, self.number, self.commit, signed=signed)
+        return release.verify_bundle(self.bundle, self.number, self.commit, public=signed is not None)
 
     def test_exact_hashes_and_damage(self):
         files = self.assemble()
-        self.assertEqual(len(files), 6)
+        self.assertEqual(len(files), len(self.files) + 1)
         self.assertEqual(files[-1].read_text().splitlines(),
                          [f"{release.digest(p)}  {p.name}" for p in sorted(self.files, key=lambda p: p.name)])
         files[0].write_bytes(files[0].read_bytes() + b"x")
@@ -74,8 +94,8 @@ class BundleTests(unittest.TestCase):
             release.verify_bundle(self.bundle, self.number, self.commit)
 
     def test_unexpected_content(self):
-        extra = self.files[0].parent / self.files[1].name
-        extra.write_bytes(self.files[1].read_bytes())
+        extra = self.files[0].parent / "unexpected.zip"
+        extra.write_bytes(b"duplicate")
         with self.assertRaisesRegex(ValueError, "unexpected"):
             self.assemble()
         extra.unlink()
@@ -88,17 +108,61 @@ class BundleTests(unittest.TestCase):
         self.assertFalse(self.bundle.exists())
 
     def test_wrong_report(self):
-        report = self.files[0].parent / "report.json"
+        report = self.files[0].parent / report_name(PORTABLE)
         original = json.loads(report.read_bytes())
-        for field in ("version", "target", "commit", "filename"):
+        for field in ("version", "target", "commit", "filename", "kind"):
             report.write_text(json.dumps({**original, field: "other"}))
             with self.assertRaisesRegex(ValueError, field):
                 self.assemble()
 
+    def test_pair_requires_matching_executables(self):
+        report = self.files[0].parent / report_name(INSTALLER)
+        data = json.loads(report.read_bytes())
+        report.write_text(json.dumps({**data, "payload_sha256": "3" * 64}))
+        with self.assertRaisesRegex(ValueError, "different executables"):
+            self.assemble()
+
+    def test_public_candidate_rejects_preview(self):
+        self.assemble()
+        with self.assertRaisesRegex(ValueError, "developer-id-notarized"):
+            release.verify_bundle(self.bundle, self.number, self.commit, public=True)
+
+    def test_public_candidate_requires_both_notarized_packages(self):
+        self.prepare_signed()
+        target = TARGETS["aarch64-apple-darwin"]
+        report = self.signed / ("signed-" + target.triple) / report_name(INSTALLER)
+        data = json.loads(report.read_bytes())
+        report.write_text(json.dumps({**data, "signing": "unsigned"}))
+        with self.assertRaisesRegex(ValueError, "developer-id-notarized"):
+            self.assemble(signed=self.signed)
+        self.assertFalse(self.bundle.exists())
+
+    def test_public_candidate_uses_the_signed_files_and_links_each_package_once(self):
+        self.prepare_signed()
+        files = self.assemble(signed=self.signed)
+        note = (self.bundle / "notes.md").read_text(encoding="utf-8")
+        before, installer = note.split("### Installer\n")
+        changelog, portable = before.split("### Portable\n")
+        self.assertEqual(changelog.strip(), release.info(self.number).strip())
+        records = json.loads((self.bundle / "manifest.json").read_bytes())
+        for record in records:
+            section = portable if record["kind"] == PORTABLE else installer
+            name = record["filename"]
+            url = f"https://github.com/{release.REPOSITORY}/releases/download/{self.tag}/{name}"
+            self.assertEqual(section.count(f"[{name}]({url})"), 1)
+            self.assertIn(release.SIGNING_LABELS[record["signing"]], section)
+        self.assertEqual(len(files), len(self.files) + 1)
+        target = TARGETS["x86_64-apple-darwin"]
+        for kind in target.kinds:
+            name = target.filename(self.number, kind)
+            self.assertEqual((self.bundle / "assets" / name).read_bytes(),
+                             (self.signed / ("signed-" + target.triple) / name).read_bytes())
+
     @patch("release.subprocess.run")
     @patch("release.subprocess.check_output")
     def test_existing_draft_or_public_release(self, read, run):
-        self.assemble()
+        self.prepare_signed()
+        self.assemble(signed=self.signed)
         for draft in (True, False):
             read.return_value = json.dumps([[], [{"draft": draft, "tag_name": self.tag}]])
             with self.assertRaisesRegex(ValueError, "already exists"):
@@ -108,7 +172,8 @@ class BundleTests(unittest.TestCase):
     @patch("release.subprocess.run")
     @patch("release.subprocess.check_output")
     def test_create_and_verify_or_report_partial_failure(self, read, run):
-        files = self.assemble()
+        self.prepare_signed()
+        files = self.assemble(signed=self.signed)
         assets = [dict(name=p.name, state="uploaded", digest="sha256:" + release.digest(p))
                   for p in files]
         ref = f"{self.commit} refs/tags/{self.tag}\n"
@@ -129,9 +194,17 @@ class BundleTests(unittest.TestCase):
     @patch("release.subprocess.run")
     @patch("release.subprocess.check_output")
     def test_concurrent_creation_cannot_upload(self, read, run):
-        self.assemble()
+        self.prepare_signed()
+        self.assemble(signed=self.signed)
         read.side_effect = ["[[]]", f"{self.commit} refs/tags/{self.tag}\n"]
         run.side_effect = subprocess.CalledProcessError(1, "create")
         with self.assertRaises(subprocess.CalledProcessError):
             release.draft(self.bundle, self.tag, self.number, self.commit)
         self.assertEqual(run.call_count, 1)
+
+
+class SigningTests(unittest.TestCase):
+    def test_missing_release_credentials_are_rejected(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "MACOS_CERTIFICATES_P12.*APPLE_NOTARY_KEY_P8"):
+                sign_macos.signing_inputs()

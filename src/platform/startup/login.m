@@ -23,7 +23,7 @@ int ls_login_status(void) {
 char *ls_login_set(bool enabled) {
     @autoreleasepool {
         if (ls_login_status() < 0)
-            return strdup("Откройте распакованное приложение Liveshot.app.");
+            return strdup("Откройте приложение Liveshot.app.");
         NSError *error = nil;
         SMAppService *service = SMAppService.mainAppService;
         BOOL ok = enabled ? [service registerAndReturnError:&error]

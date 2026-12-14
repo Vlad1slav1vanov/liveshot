@@ -1,0 +1,80 @@
+"""Compile and verify the Windows installer on a dedicated native runner."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+from targets import APP_ID, ROOT
+
+UNINSTALL_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + APP_ID + "_is1"
+SILENT = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+
+
+def build_installer(stage, installer, number):
+    compiler = shutil.which(os.environ.get("ISCC", "ISCC.exe"))
+    if compiler is None:
+        raise FileNotFoundError("Install Inno Setup 6.7.4 and set ISCC to its ISCC.exe path")
+    license_path = Path(compiler).with_name("license.txt")
+    subprocess.run([compiler, f"/DLiveshotAppId={APP_ID}", f"/DLiveshotVersion={number}",
+                    f"/DPayloadDir={stage}", f"/DInnoLicense={license_path}",
+                    f"/O{installer.parent.resolve()}", f"/F{installer.stem}",
+                    ROOT / "packaging/liveshot.iss"], check=True)
+
+
+def powershell(script, **values):
+    script = "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " + script
+    return subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                                    script], env={**os.environ, **values}, encoding="utf-8", timeout=30).strip()
+
+
+def signature(file):
+    status = powershell("(Get-AuthenticodeSignature -LiteralPath $env:LIVESHOT_CHECK_FILE).Status",
+                        LIVESHOT_CHECK_FILE=str(file.resolve()))
+    if status == "NotSigned":
+        return "unsigned"
+    if status == "Valid":
+        return "authenticode"
+    raise ValueError(f"{file.name}: Authenticode verification returned {status!r}")
+
+
+def uninstall_entry():
+    import winreg
+
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)
+    except FileNotFoundError:
+        return None
+    with key:
+        return {name: winreg.QueryValueEx(key, name)[0] for name in ("DisplayName", "DisplayVersion", "InstallLocation")}
+
+
+@contextmanager
+def installed_app(archive, directory, number):
+    directory = directory.resolve()
+    executable = directory / "liveshot.exe"
+    programs = Path(powershell("[Environment]::GetFolderPath('Programs')"))
+    shortcut = programs / "Liveshot/Liveshot.lnk"
+    if not programs.is_absolute() or uninstall_entry() is not None or shortcut.exists():
+        raise ValueError("Verify the installer on a Windows user account without an existing Liveshot installation")
+    try:
+        subprocess.run([archive.resolve(), *SILENT, "/SP-", f"/DIR={directory}"], timeout=120, check=True)
+        entry = uninstall_entry()
+        if (not entry or entry["DisplayName"] != "Liveshot" or entry["DisplayVersion"] != number
+                or Path(entry["InstallLocation"]).resolve() != directory):
+            raise ValueError(f"{archive.name}: unexpected uninstall registration {entry!r}")
+        if not shortcut.is_file():
+            raise ValueError(f"{archive.name}: missing Start Menu shortcut")
+        if not (directory / "LICENSE-INNO-SETUP.txt").is_file():
+            raise ValueError(f"{archive.name}: missing Inno Setup license")
+        shortcut_target = powershell("(New-Object -ComObject WScript.Shell).CreateShortcut($env:LIVESHOT_CHECK_LINK).TargetPath",
+                                     LIVESHOT_CHECK_LINK=str(shortcut))
+        if not shortcut_target or Path(shortcut_target).resolve() != executable:
+            raise ValueError(f"{archive.name}: Start Menu shortcut points to {shortcut_target!r}")
+        yield directory
+    finally:
+        uninstallers = list(directory.glob("unins*.exe"))
+        if len(uninstallers) == 1:
+            subprocess.run([uninstallers[0], *SILENT], timeout=120, check=True)
+        if uninstall_entry() is not None or shortcut.exists() or executable.exists():
+            raise ValueError(f"{archive.name}: uninstall left files or shell integration behind")

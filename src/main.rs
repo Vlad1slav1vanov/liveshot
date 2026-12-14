@@ -34,8 +34,12 @@ fn run() -> Result<()> {
     }
 
     #[cfg(windows)]
-    if arg.as_deref() == Some("--background") {
-        return app::run(None, true);
+    match arg.as_deref() {
+        Some("--background") => return app::run(None, true),
+        Some("--remove-installed-autostart") => {
+            return platform::startup::remove_installed_autostart();
+        }
+        _ => {}
     }
     let initial = arg.as_deref().map(Command::parse).transpose()?;
     app::run(initial, false)

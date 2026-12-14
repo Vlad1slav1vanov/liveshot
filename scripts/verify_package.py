@@ -1,5 +1,6 @@
 """Check a freshly built, trusted package on its native runner."""
 import argparse
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
@@ -13,18 +14,18 @@ import tarfile
 import tempfile
 import zipfile
 
+import macos_package
 from package import materials, output
-from targets import ROOT, TARGETS, version
-
-APP_ID = "io.github.Vlad1slav1vanov.Liveshot"
+from targets import APP_ID, INSTALLER, PORTABLE, ROOT, TARGETS, report_name, version
+import windows_package
 
 
 def architecture(data):
     if data.startswith(b"MZ"):
         offset, = struct.unpack_from("<I", data, 60)
         magic, cpu = struct.unpack_from("<4sH", data, offset)
-        if magic == b"PE\0\0" and cpu == 0x8664:
-            return "x86_64-pc-windows-msvc"
+        if magic == b"PE\0\0":
+            return {0x8664: "x86_64-pc-windows-msvc", 0xAA64: "aarch64-pc-windows-msvc"}.get(cpu)
     if data.startswith(b"\xcf\xfa\xed\xfe"):
         cpu, = struct.unpack_from("<I", data, 4)
         return {0x01000007: "x86_64-apple-darwin", 0x0100000C: "aarch64-apple-darwin"}.get(cpu)
@@ -67,7 +68,7 @@ def inspect(directory, target, number):
     system = target.system
     resources = ROOT / "assets/icons"
     if system == "macos":
-        app = directory / "Liveshot.app"
+        app = directory / macos_package.APP_NAME
         contents = app / "Contents"
         docs = contents / "Resources"
         exe = contents / "MacOS/liveshot"
@@ -94,7 +95,7 @@ def inspect(directory, target, number):
         info = plistlib.loads((contents / "Info.plist").read_bytes())
         expected = {"CFBundleIdentifier": APP_ID, "CFBundleExecutable": "liveshot",
                     "CFBundleVersion": number, "CFBundleShortVersionString": number,
-                    "LSMinimumSystemVersion": "14.0", "CFBundleIconFile": "liveshot.icns"}
+                    "LSMinimumSystemVersion": macos_package.MINIMUM_OS, "CFBundleIconFile": "liveshot.icns"}
         for field, value in expected.items():
             if info.get(field) != value:
                 raise ValueError(f"Unexpected {field}")
@@ -111,14 +112,38 @@ def inspect(directory, target, number):
     return exe
 
 
-def verify(archive, target, number):
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+@contextmanager
+def payload(archive, directory, target, number, kind):
+    if kind == PORTABLE:
         unpack(archive, directory)
+        yield directory
+    elif target.system == "macos":
+        yield macos_package.expand_installer(archive, directory / "expanded", target.triple, number)
+    else:
+        with windows_package.installed_app(archive, directory / "install", number) as installed:
+            yield installed
+
+
+def signature(archive, directory, exe, target, kind, notarized):
+    if target.system == "windows":
+        return windows_package.signature(exe if kind == PORTABLE else archive)
+    if target.system == "macos":
+        if notarized:
+            macos_package.verify_notarization(directory / macos_package.APP_NAME,
+                                              archive if kind == INSTALLER else None)
+            return "developer-id-notarized"
+        return "ad-hoc" if kind == PORTABLE else "unsigned"
+    return "unsigned"
+
+
+def verify(archive, target, number, kind=PORTABLE, *, notarized=False):
+    with tempfile.TemporaryDirectory() as tmp, payload(archive, Path(tmp), target, number, kind) as directory:
         exe = inspect(directory, target, number)
-        subprocess.run([exe, "--help"], cwd=directory, check=True, timeout=15)
+        subprocess.run([exe, "--help"], cwd=exe.parent, check=True, timeout=15)
         report = {"filename": archive.name, "version": number, "target": target.triple,
+                  "kind": kind, "signing": signature(archive, directory, exe, target, kind, notarized),
                   "sha256": sha256(archive.read_bytes()).hexdigest(),
+                  "payload_sha256": sha256(exe.read_bytes()).hexdigest(),
                   "os": platform.platform(), "python": platform.python_version(),
                   "rustc": output("rustc", "-V"), "cargo": output("cargo", "-V"),
                   "commit": output("git", "-C", str(ROOT), "rev-parse", "HEAD")}
@@ -129,14 +154,26 @@ def verify(archive, target, number):
         return report
 
 
+def verify_set(directory, target, number, kinds, *, notarized=False):
+    reports = [verify(directory / target.filename(number, kind), target, number, kind, notarized=notarized)
+               for kind in kinds]
+    if len({report["payload_sha256"] for report in reports}) != 1:
+        raise ValueError(f"{target.triple}: Portable and Installer contain different executables")
+    for report in reports:
+        result = json.dumps(report, indent=2)
+        print(result)
+        (directory / report_name(report["kind"])).write_text(result + "\n", encoding="utf-8")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("triple", choices=TARGETS)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--with-installer", action="store_true", help="Verify both native formats")
+    parser.add_argument("--require-notarized", action="store_true", help="Verify public macOS signatures and tickets")
     args = parser.parse_args()
     target = TARGETS[args.triple]
-    number = version()
-    report = verify(args.directory / target.filename(number), target, number)
-    result = json.dumps(report, indent=2)
-    print(result)
-    (args.directory / "report.json").write_text(result + "\n", encoding="utf-8")
+    if args.require_notarized and (target.system != "macos" or not args.with_installer):
+        parser.error("Public signature verification requires both macOS formats")
+    kinds = target.kinds if args.with_installer else (PORTABLE,)
+    verify_set(args.directory, target, version(), kinds, notarized=args.require_notarized)

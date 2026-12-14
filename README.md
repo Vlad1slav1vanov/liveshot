@@ -10,17 +10,17 @@ The app interface is in Russian. The [English guide](docs/usage.md) pairs each i
 
 ## Download
 
-Open [GitHub Releases](https://github.com/Vlad1slav1vanov/liveshot/releases), including pre-releases. Choose the file ending shown below under **Assets**. If no packages are listed yet, [build from source](#build-from-source).
+Open [GitHub Releases](https://github.com/Vlad1slav1vanov/liveshot/releases), including pre-releases. Choose **Portable** to run from an archive or **Installer** for a setup wizard. The ZIP names in v0.1.0 omit `-portable`. If no packages are listed yet, [build from source](#build-from-source).
 
-| System | File ending | After extraction |
+| System | Portable | Installer |
 |---|---|---|
-| Windows x64 | `windows-x64.zip` | Run `liveshot.exe` |
-| macOS 14+ · Apple Silicon | `macos-arm64.zip` | Open `Liveshot.app` |
-| macOS 14+ · Intel | `macos-x64.zip` | Open `Liveshot.app` |
-| Linux x64 | `linux-x64.tar.gz` | Run `./bin/liveshot settings` |
-| Linux ARM64 | `linux-arm64.tar.gz` | Run `./bin/liveshot settings` |
+| Windows x64 | `windows-x64-portable.zip` | `windows-x64-installer.exe` |
+| macOS 14+ · Apple Silicon | `macos-arm64-portable.zip` | `macos-arm64-installer.pkg` |
+| macOS 14+ · Intel | `macos-x64-portable.zip` | `macos-x64-installer.pkg` |
+| Linux x64 | `linux-x64.tar.gz` | — |
+| Linux ARM64 | `linux-arm64.tar.gz` | — |
 
-Compare the archive’s SHA-256 with `SHA256SUMS.txt` from the same release. The initial Windows build has no publisher signature. macOS builds are signed locally and have no Apple notarization. Your OS may warn or block startup. See [first launch and permissions](docs/usage.md#before-you-start) and [Linux requirements](docs/usage.md#screenshots-on-linux).
+Compare the package’s SHA-256 with `SHA256SUMS.txt` from the same release and check its publisher signing status in the release notes. See [installation and first launch](docs/usage.md#install-or-run-from-a-zip) and [Linux requirements](docs/usage.md#screenshots-on-linux).
 
 ## Quick start
 

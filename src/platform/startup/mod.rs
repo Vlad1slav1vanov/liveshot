@@ -5,7 +5,7 @@ mod windows;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{login_launch, login_state, open_login_settings, set_login};
 #[cfg(windows)]
-pub(crate) use windows::{login_state, open_login_settings, set_login};
+pub(crate) use windows::{login_state, open_login_settings, remove_installed_autostart, set_login};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum LoginState {
     #[default]

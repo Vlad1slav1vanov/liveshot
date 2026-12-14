@@ -22,7 +22,7 @@ pub(crate) fn login_state() -> LoginState {
         1 => LoginState::On,
         2 => LoginState::Approval,
         _ => LoginState::Unavailable(
-            "Чтобы настроить автозапуск, откройте распакованное приложение Liveshot.app.".into(),
+            "Чтобы настроить автозапуск, откройте приложение Liveshot.app.".into(),
         ),
     }
 }

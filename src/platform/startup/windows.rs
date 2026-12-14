@@ -121,6 +121,27 @@ fn change(path: &Path, executable: &Path, enabled: bool) -> Result<()> {
     Ok(())
 }
 
+fn remove_matching_entry(path: &Path, executable: &Path) -> Result<()> {
+    // An unrecognized or unreadable shortcut may belong to another application.
+    let Ok(Some(target)) = inspect(path) else {
+        return Ok(());
+    };
+    if target != executable {
+        let installed = fs::canonicalize(executable)?;
+        if !fs::canonicalize(target).is_ok_and(|target| target == installed) {
+            return Ok(());
+        }
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.context("Не удалось удалить ярлык автозапуска установленного Liveshot"),
+    }
+}
+
+pub(crate) fn remove_installed_autostart() -> Result<()> {
+    with_entry(remove_matching_entry)
+}
+
 // The shell owns approval. Query only, never write this value or guess what
 // an unfamiliar version means. Let the user resolve it in Startup Apps.
 fn approval() -> LoginState {
@@ -204,6 +225,31 @@ mod tests {
         fs::write(&path, b"foreign").unwrap();
         assert!(change(&path, &moved, true).is_err());
         assert!(change(&path, &moved, false).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"foreign");
+    }
+
+    #[test]
+    fn uninstall_removes_startup_only_for_its_own_executable() {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
+        let _apartment = Apartment;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(ENTRY);
+        let installed = temp.path().join("Installed.exe");
+        let portable = temp.path().join("Portable.exe");
+        fs::write(&installed, b"").unwrap();
+        fs::write(&portable, b"").unwrap();
+
+        change(&path, &portable, true).unwrap();
+        remove_matching_entry(&path, &installed).unwrap();
+        assert_eq!(inspect(&path).unwrap().as_deref(), Some(portable.as_path()));
+
+        change(&path, &installed, true).unwrap();
+        remove_matching_entry(&path, &installed).unwrap();
+        assert!(!path.exists());
+        remove_matching_entry(&path, &installed).unwrap();
+
+        fs::write(&path, b"foreign").unwrap();
+        remove_matching_entry(&path, &installed).unwrap();
         assert_eq!(fs::read(path).unwrap(), b"foreign");
     }
 }

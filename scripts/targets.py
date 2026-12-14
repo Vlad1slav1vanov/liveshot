@@ -1,10 +1,18 @@
 """Shared release matrix. Local package names still use the full Rust target."""
+import argparse
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
+APP_ID = "io.github.Vlad1slav1vanov.Liveshot"
+PORTABLE = "portable"
+INSTALLER = "installer"
+
+
+def report_name(kind):
+    return f"report-{kind}.json"
 
 
 def version():
@@ -16,6 +24,7 @@ class Target:
     triple: str
     runner: str
     container: str = ""
+    installer_suffix: str = ""
 
     @property
     def system(self):
@@ -25,19 +34,30 @@ class Target:
     def suffix(self):
         return ".tar.gz" if self.system == "linux" else ".zip"
 
-    def filename(self, number):
+    @property
+    def kinds(self):
+        return (PORTABLE, INSTALLER) if self.installer_suffix else (PORTABLE,)
+
+    def filename(self, number, kind=PORTABLE):
+        if kind not in self.kinds:
+            raise ValueError(f"Unsupported package type {kind!r} for {self.triple}")
         arch = {"aarch64": "arm64", "x86_64": "x64"}[self.triple.split("-")[0]]
-        return f"liveshot-{number}-{self.system}-{arch}{self.suffix}"
+        kind_suffix = f"-{kind}" if self.installer_suffix else ""
+        extension = self.installer_suffix if kind == INSTALLER else self.suffix
+        return f"liveshot-{number}-{self.system}-{arch}{kind_suffix}{extension}"
 
 
 TARGETS = {t.triple: t for t in (
-    Target("x86_64-pc-windows-msvc", "windows-2025"),
-    Target("aarch64-apple-darwin", "macos-26"),
-    Target("x86_64-apple-darwin", "macos-26-intel"),
+    Target("x86_64-pc-windows-msvc", "windows-2025", installer_suffix=".exe"),
+    Target("aarch64-apple-darwin", "macos-26", installer_suffix=".pkg"),
+    Target("x86_64-apple-darwin", "macos-26-intel", installer_suffix=".pkg"),
     Target("x86_64-unknown-linux-gnu", "ubuntu-24.04", "debian:12-slim"),
     Target("aarch64-unknown-linux-gnu", "ubuntu-24.04-arm", "debian:12-slim"),
 )}
 
 
 if __name__ == "__main__":
-    print(json.dumps({"include": [vars(t) for t in TARGETS.values()]}))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--macos", action="store_true", help="Output only the macOS matrix")
+    args = parser.parse_args()
+    print(json.dumps({"include": [vars(t) for t in TARGETS.values() if not args.macos or t.system == "macos"]}))

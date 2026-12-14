@@ -6,13 +6,20 @@ Liveshot’s controls are in Russian. The labels in parentheses below match the 
 
 ## Before you start
 
-Download the archive and `SHA256SUMS.txt` from the same [release](https://github.com/Vlad1slav1vanov/liveshot/releases). Compare the full hash next to your filename with the output of `Get-FileHash -Algorithm SHA256 <file>` in PowerShell, `shasum -a 256 <file>` on Mac or `sha256sum <file>` on Linux. Replace `<file>` with the archive path. Stop if the values differ. Matching hashes verify the download, not the identity of the publisher.
+Download the package and `SHA256SUMS.txt` from the same [release](https://github.com/Vlad1slav1vanov/liveshot/releases). Compare the full hash next to your filename with the output of `Get-FileHash -Algorithm SHA256 <file>` in PowerShell, `shasum -a 256 <file>` on Mac or `sha256sum <file>` on Linux. Replace `<file>` with the path to the downloaded package. Stop if the values differ.
 
-The first Windows EXE is unsigned and [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may show a warning. Allow desktop microphone access if recording your voice. Windows N needs the Media Feature Pack for MP4. Mac builds use an ad hoc signature without Developer ID or notarization. [macOS may block the app](https://support.apple.com/en-us/102445). Check the source of the file and follow your device policy. In Privacy & Security, allow screen and system audio recording for capture and microphone access for voice. Restart Liveshot if prompted.
+Check the signing status for your download in the release notes. For an unsigned Windows EXE, [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may show a warning or block it under your device policy. Allow desktop microphone access if recording your voice. Windows N needs the Media Feature Pack for MP4. On macOS, in Privacy & Security, allow screen and system audio recording for capture and microphone access for voice. Restart Liveshot if prompted. If [macOS blocks an older archive](https://support.apple.com/en-us/102445), check its release notes and download source.
+
+## Install or run from a ZIP
+
+- **Windows x64.** Run the `windows-x64-installer.exe` wizard and open Liveshot from Start. To run without installing, extract `windows-x64-portable.zip` and open `liveshot.exe`. To uninstall, close Liveshot and go to Settings → Apps → Installed apps → Liveshot → Uninstall.
+- **macOS 14+ on Apple Silicon or Intel.** Check the chip or processor in About This Mac. Choose `macos-arm64-installer.pkg` for Apple Silicon or `macos-x64-installer.pkg` for Intel, complete the macOS Installer steps, then open Liveshot from Applications. For Portable, extract `macos-arm64-portable.zip` or `macos-x64-portable.zip`, move `Liveshot.app` to a permanent folder and open it.
+
+Version 0.1.0 uses ZIP names without `-portable`. To switch from a ZIP or update an installation, finish any capture, quit Liveshot and run the new installer. Your settings and saved captures carry over. If Windows start at login still points to an extracted copy, open the installed copy and choose Update (Обновить) under Settings → General → Start at login.
 
 ## Quick start
 
-Extract the Windows x64 ZIP and run `liveshot.exe`. On macOS 14 or later, extract the ZIP for your processor, move `Liveshot.app` to a permanent location and open it. Look for a black cat in a white frame on a turquoise background. A red dot appears with the first recorded frame and disappears when saving begins.
+Look for a black cat in a white frame on a turquoise background. A red dot appears with the first recorded frame and disappears when saving begins.
 
 On Windows, left-click the tray icon to select an area or right-click for the menu. While recording, either click opens the recording controls. Check the hidden icons if you cannot see the cat. On Mac, use the menu bar icon. Closing settings leaves Liveshot running. Choose Quit (Выход) to stop it.
 
@@ -64,7 +71,7 @@ Choose Записать область to assign a separate shortcut for selecti
 
 Start at login (Автозапуск) is off by default. Turn it on in General to run in the background for your account. Signing in does not start capture.
 
-- Windows uses a shortcut to the extracted EXE. After moving it, launch the new copy and update the shortcut in settings. Check Apps → Startup in Windows if disabled. Turning off the setting removes Liveshot’s shortcut. A second launch contacts the running instance. Shortcuts and scripts can use `liveshot.exe area`, `liveshot.exe full` and `liveshot.exe settings`.
+- Windows uses a shortcut to the current EXE. After moving it or switching to the installed copy, launch the new copy and update the shortcut in settings. Check Apps → Startup in Windows if disabled. Turning off the setting removes Liveshot’s shortcut. A second launch contacts the running instance. Shortcuts and scripts can use `liveshot.exe area`, `liveshot.exe full` and `liveshot.exe settings`.
 - On Mac, approve the app in System Settings → General → Login Items & Extensions. After moving it, launch it again and toggle the setting if necessary. Turning it off unregisters the app.
 
 ## Color picker on Windows
