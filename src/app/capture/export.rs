@@ -74,12 +74,7 @@ impl App {
             .set_title("Сохранить снимок")
             .add_filter("PNG", &["png"])
             .set_file_name(storage::suggested_name()?);
-        let directory = self
-            .settings
-            .folder()
-            .filter(|path| path.is_dir())
-            .or_else(|| dirs::picture_dir().filter(|path| path.is_dir()));
-        if let Some(directory) = directory {
+        if let Some(directory) = self.settings.save_dialog_folder(dirs::picture_dir()) {
             dialog = dialog.set_directory(directory);
         }
 

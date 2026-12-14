@@ -98,20 +98,40 @@ impl Settings {
     }
 
     pub fn folder(&self) -> Option<PathBuf> {
-        self.directory.clone().or_else(Self::default_folder)
+        self.directory
+            .clone()
+            .or_else(|| Self::default_folder(dirs::picture_dir().as_deref()))
     }
 
-    fn default_folder() -> Option<PathBuf> {
-        dirs::picture_dir().map(|path| path.join("Liveshot"))
+    fn default_folder(pictures: Option<&Path>) -> Option<PathBuf> {
+        pictures.map(|path| path.join("Liveshot"))
     }
 
     pub fn destination(configured: Option<PathBuf>) -> Result<PathBuf> {
+        Self::destination_with_default(configured, || {
+            Self::default_folder(dirs::picture_dir().as_deref())
+        })
+    }
+
+    pub(crate) fn save_dialog_folder(&self, pictures: Option<PathBuf>) -> Option<PathBuf> {
+        let destination = Self::destination_with_default(self.directory.clone(), || {
+            Self::default_folder(pictures.as_deref())
+        });
+        destination
+            .ok()
+            .filter(|path| path.is_dir())
+            .or_else(|| pictures.filter(|path| path.is_dir()))
+    }
+
+    fn destination_with_default(
+        configured: Option<PathBuf>,
+        default_folder: impl FnOnce() -> Option<PathBuf>,
+    ) -> Result<PathBuf> {
         if let Some(dir) = configured {
             return Ok(dir);
         }
 
-        let dir =
-            Self::default_folder().context("Выберите папку сохранения в настройках Liveshot")?;
+        let dir = default_folder().context("Выберите папку сохранения в настройках Liveshot")?;
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         Ok(dir)
     }

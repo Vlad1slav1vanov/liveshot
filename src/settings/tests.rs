@@ -4,6 +4,78 @@ use crate::model::AudioInput;
 use std::path::Path;
 
 #[test]
+fn save_dialog_creates_and_uses_the_default_folder() {
+    let pictures = tempfile::tempdir().unwrap();
+    let default = pictures.path().join("Liveshot");
+    let settings = Settings::default();
+
+    assert_eq!(
+        settings.save_dialog_folder(Some(pictures.path().into())),
+        Some(default.clone())
+    );
+    assert!(default.is_dir());
+    assert_eq!(
+        settings.save_dialog_folder(Some(pictures.path().into())),
+        Some(default)
+    );
+}
+
+#[test]
+fn save_dialog_prefers_the_configured_folder() {
+    let pictures = tempfile::tempdir().unwrap();
+    let configured = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        directory: Some(configured.path().into()),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        settings.save_dialog_folder(Some(pictures.path().into())),
+        Some(configured.path().into())
+    );
+    assert!(!pictures.path().join("Liveshot").exists());
+}
+
+#[test]
+fn save_dialog_does_not_recreate_a_missing_configured_folder() {
+    let pictures = tempfile::tempdir().unwrap();
+    let configured = pictures.path().join("Custom");
+    let settings = Settings {
+        directory: Some(configured.clone()),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        settings.save_dialog_folder(Some(pictures.path().into())),
+        Some(pictures.path().into())
+    );
+    assert!(!configured.exists());
+    assert!(!pictures.path().join("Liveshot").exists());
+}
+
+#[test]
+fn save_dialog_uses_pictures_if_the_default_folder_cannot_be_created() {
+    let pictures = tempfile::tempdir().unwrap();
+    std::fs::write(pictures.path().join("Liveshot"), b"Existing file").unwrap();
+
+    assert_eq!(
+        Settings::default().save_dialog_folder(Some(pictures.path().into())),
+        Some(pictures.path().into())
+    );
+}
+
+#[test]
+fn save_dialog_leaves_the_folder_to_the_system_if_pictures_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let pictures = dir.path().join("Pictures");
+    std::fs::write(&pictures, b"Existing file").unwrap();
+    let settings = Settings::default();
+
+    assert_eq!(settings.save_dialog_folder(Some(pictures)), None);
+    assert_eq!(settings.save_dialog_folder(None), None);
+}
+
+#[test]
 fn new_preferences_are_independent_and_applied_only_after_persistence() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("settings.json");
