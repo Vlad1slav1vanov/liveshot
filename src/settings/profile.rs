@@ -78,6 +78,9 @@ pub struct Settings {
     pub picker: String,
     #[cfg(any(windows, target_os = "macos", test))]
     pub video: String,
+    #[cfg(any(windows, target_os = "macos"))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_area: Option<String>,
     #[cfg(any(windows, target_os = "macos", test))]
     pub audio: AudioSources,
 }
@@ -138,6 +141,8 @@ impl Default for Settings {
             picker: "Control+Alt+KeyC".into(),
             #[cfg(any(windows, target_os = "macos", test))]
             video: format!("{modifier}+KeyR"),
+            #[cfg(any(windows, target_os = "macos"))]
+            video_area: None,
             #[cfg(any(windows, target_os = "macos", test))]
             audio: AudioSources::default(),
         }

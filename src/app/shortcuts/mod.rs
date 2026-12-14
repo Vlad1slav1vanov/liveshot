@@ -15,6 +15,8 @@ use anyhow::{Context, Result};
 use conflicts::{ShortcutRoute, assignment_error, leave_edit, route_hotkey};
 use input::EditInput;
 pub(super) use input::ShortcutEdit;
+#[cfg(any(windows, target_os = "macos"))]
+use std::path::Path;
 use winit::{event::KeyEvent, event_loop::ActiveEventLoop};
 
 impl App {
@@ -33,8 +35,7 @@ impl App {
             let _ = proxy.send_event(Event::Hotkey(id));
         }) {
             Ok(mut keys) => {
-                for (i, shortcut) in SHORTCUTS.iter().enumerate() {
-                    let value = shortcut.binding(&self.settings);
+                for (i, value) in self.settings.shortcut_bindings() {
                     if let Err(e) = keys.bind(i, value, || Ok(())) {
                         eprintln!("Сочетание {value} недоступно: {e:#}");
                         self.binding_errors[i] =
@@ -108,8 +109,15 @@ impl App {
         if let Some(ui) = &mut self.ui {
             ui.focus_control(Action::Key(index));
         }
-        let value = SHORTCUTS[index].binding(&Settings::default()).to_owned();
-        if let Err(error) = self.change_binding(index, value) {
+        let defaults = Settings::default();
+        let Some(value) = SHORTCUTS[index].binding(&defaults) else {
+            #[cfg(any(windows, target_os = "macos"))]
+            if let Err(error) = self.clear_video_area_binding(index) {
+                self.fail_binding(index, format!("{error:#}"));
+            }
+            return;
+        };
+        if let Err(error) = self.change_binding(index, value.to_owned()) {
             self.fail_binding(index, error.to_string());
         }
     }
@@ -155,6 +163,19 @@ impl App {
         Ok(())
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
+    fn clear_video_area_binding(&mut self, index: usize) -> Result<()> {
+        let keys = self
+            .keys
+            .as_mut()
+            .context("Глобальные сочетания недоступны")?;
+        clear_video_area(&mut self.settings, &self.config, || keys.unbind(index))?;
+        self.labels[index] = keys.label(index);
+        self.binding_errors[index] = None;
+        self.redraw();
+        Ok(())
+    }
+
     pub(super) fn record_binding(&mut self, event: KeyEvent) -> Result<()> {
         let Some(recording) = &mut self.shortcut_edit else {
             return Ok(());
@@ -186,4 +207,24 @@ impl App {
         }
         Ok(())
     }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn clear_video_area(
+    settings: &mut Settings,
+    config: &Path,
+    unbind: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let previous = settings.video_area.clone();
+    settings.update(config, |next| next.video_area = None)?;
+    if let Err(error) = unbind() {
+        // Keep the saved assignment in sync with the last confirmed registration.
+        if let Err(restore) = settings.update(config, |next| next.video_area = previous) {
+            return Err(error.context(format!(
+                "Не удалось восстановить сочетание в профиле: {restore:#}"
+            )));
+        }
+        return Err(error);
+    }
+    Ok(())
 }

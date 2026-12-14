@@ -23,6 +23,7 @@ On Windows, left-click the tray icon to select an area or right-click for the me
 | Capture area (Снять область) | Ctrl + Alt + A | ⇧⌘A |
 | Capture full screen (Снять весь экран) | Ctrl + Alt + F | ⇧⌘F |
 | Select an area for GIF or stop GIF | Ctrl + Alt + G | ⇧⌘G |
+| Select an area for MP4 (Записать область) | Unassigned | Unassigned |
 | Record a monitor or stop any MP4 | Ctrl + Alt + R | ⇧⌘R |
 | Color picker (Пипетка) | Ctrl + Alt + C | Unavailable |
 | Copy selection | Ctrl + C | ⌘C |
@@ -57,6 +58,8 @@ Under GIF and video (GIF и видео), Highlight cursor (Подсвечива�
 
 **Shortcuts (Сочетания клавиш).** Click a binding and press the desired keys. Manual input (Ввести вручную) accepts names such as `Ctrl+Shift+Y`. Enter confirms, Esc cancels and Reset (Сбросить) restores one default. If a shortcut conflicts, use the menu or reassign it. Existing bindings survive upgrades.
 
+Choose Записать область to assign a separate shortcut for selecting an MP4 area. The shortcut is initially unassigned. Resetting that row releases its keys and makes it unassigned again.
+
 ### Start at login
 
 Start at login (Автозапуск) is off by default. Turn it on in General to run in the background for your account. Signing in does not start capture.
@@ -75,10 +78,10 @@ Before recording a GIF or MP4, open the Liveshot menu from the Windows system tr
 | Output | Start | Stop without a shortcut |
 |---|---|---|
 | Silent looping GIF | Записать GIF, select an area, click the red circle | Square Stop button or Остановить GIF |
-| Area MP4 | Записать область, select an area, click Начать запись | Стоп or Остановить видео |
+| Area MP4 | Choose Записать область or press its assigned shortcut, select an area, then click Начать запись | Стоп or Остановить видео |
 | Monitor MP4 | Записать весь экран | Остановить видео |
 
-During countdown, press Cancel, Esc or the shortcut again. The countdown adds no frames or audio. Cancellation restores the selection. You can stop during preparation. The timer starts on the first frame. If starting fails, address the reported issue and retry with the same area.
+During countdown, press Cancel, Esc or the shortcut for stopping that format. For either MP4 mode, use the monitor recording shortcut (Запись видео). The countdown adds no frames or audio. Cancellation restores the selection. You can stop during preparation. The timer starts on the first frame. If starting fails, address the reported issue and retry with the same area.
 
 The timer and Stop normally sit outside the area or on another display. If necessary, GIF controls can sit inside the area and stay out of the recording. For full-screen MP4 on one monitor, stop via the menu or shortcut. On Mac the menu bar shows the format and optional timer. On Windows hover over the tray icon. System menus can appear in full-screen video, so use the shortcut for a clean ending. Quit waits for recording to finish.
 

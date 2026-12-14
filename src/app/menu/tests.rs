@@ -169,6 +169,10 @@ fn only_idle_starts_capture_and_only_current_session_can_stop() {
         Occupied::Picker,
     ] {
         update(&mut menu, occupied, None);
+        assert_eq!(
+            context(occupied, None).gate.allows(VideoArea, false),
+            occupied == Occupied::Free
+        );
         for cmd in [
             Area,
             AreaEdit,
@@ -216,6 +220,12 @@ fn only_idle_starts_capture_and_only_current_session_can_stop() {
             );
             assert!(!menu.accepts(rev, if is_gif { StopVideo } else { StopGif }));
             assert!(!menu.accepts(rev, Area) && !menu.accepts(rev, Video));
+            let gate = context(Occupied::Free, Some(&status)).gate;
+            assert!(!gate.allows(VideoArea, false));
+            assert_eq!(
+                gate.allows(Video, false),
+                !is_gif && !matches!(stage, Stage::Finishing { .. })
+            );
             assert!(
                 !context(Occupied::Free, Some(&status))
                     .gate
@@ -378,6 +388,63 @@ fn identical_inputs_skip_menu_construction_but_labels_and_warnings_refresh() {
     state.sync(ctx.clone(), labels, "", |_| Ok(())).unwrap();
     state.sync(ctx, labels, "Ошибка", |_| Ok(())).unwrap();
     assert_eq!(state.view.rows[1].label, "Ошибка");
+}
+
+#[test]
+fn area_shortcut_changes_only_the_launch_hint_and_monitor_shortcut_still_stops_mp4() {
+    let mut state = State::default();
+    let idle = context(Occupied::Free, None);
+    let mut labels = std::array::from_fn(|i| match SHORTCUTS[i].command() {
+        Command::VideoArea => Some("F8"),
+        Command::Video => Some("F9"),
+        _ => None,
+    });
+    state.sync(idle.clone(), labels, "", |_| Ok(())).unwrap();
+    let area = state
+        .view
+        .rows
+        .iter()
+        .find(|row| row.action == Some(Command::VideoArea))
+        .unwrap();
+    assert!(area.enabled);
+    assert!(area.label.starts_with("Записать область"));
+    assert!(area.label.ends_with("F8"));
+
+    let active = context(
+        Occupied::Free,
+        Some(&Status {
+            id: 1,
+            is_gif: false,
+            stage: Stage::Capturing,
+            timer: None,
+            audio: None,
+        }),
+    );
+    state.sync(active, labels, "", |_| Ok(())).unwrap();
+    let stop = state
+        .view
+        .rows
+        .iter()
+        .find(|row| row.action == Some(Command::StopVideo))
+        .unwrap();
+    assert!(stop.enabled);
+    assert!(stop.label.ends_with("F9"));
+    assert!(state.view.rows.iter().all(|row| !row.label.contains("F8")));
+
+    let index = SHORTCUTS
+        .iter()
+        .position(|shortcut| shortcut.command() == Command::VideoArea)
+        .unwrap();
+    labels[index] = None;
+    state.sync(idle, labels, "", |_| Ok(())).unwrap();
+    let area = state
+        .view
+        .rows
+        .iter()
+        .find(|row| row.action == Some(Command::VideoArea))
+        .unwrap();
+    assert!(area.enabled);
+    assert_eq!(area.label, "Записать область");
 }
 
 #[test]

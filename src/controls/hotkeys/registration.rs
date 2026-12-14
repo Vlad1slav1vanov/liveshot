@@ -68,3 +68,15 @@ pub(super) fn change_registration(
     }
     Ok(())
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+pub(super) fn clear_registration(
+    slot: &mut Option<HotKey>,
+    unregister: impl FnOnce(HotKey) -> global_hotkey::Result<()>,
+) -> Result<()> {
+    if let Some(key) = *slot {
+        unregister(key).context("Не удалось освободить сочетание")?;
+        *slot = None;
+    }
+    Ok(())
+}

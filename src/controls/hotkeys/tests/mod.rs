@@ -137,12 +137,10 @@ fn successful_rebinding_persists_the_new_key_and_leaves_other_assignments_regist
     let registry = Registrations::default();
     let mut settings = Settings::default();
     let mut keys = [None; SHORTCUT_COUNT];
-    for (index, shortcut) in SHORTCUTS.iter().enumerate() {
-        registry
-            .bind(&mut keys, index, shortcut.binding(&settings), || Ok(()))
-            .unwrap();
+    for (index, binding) in settings.shortcut_bindings() {
+        registry.bind(&mut keys, index, binding, || Ok(())).unwrap();
     }
-    let index = SHORTCUTS.len() - 1;
+    let index = keys.iter().rposition(Option::is_some).unwrap();
     let previous = keys[index].unwrap();
     let replacement = "Ctrl+Alt+F9";
     registry
@@ -155,13 +153,42 @@ fn successful_rebinding_persists_the_new_key_and_leaves_other_assignments_regist
     let fresh_registry = Registrations::default();
     let loaded = Settings::load(&file).unwrap();
     let mut reloaded = [None; SHORTCUT_COUNT];
-    for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+    for (index, binding) in loaded.shortcut_bindings() {
         fresh_registry
-            .bind(&mut reloaded, index, shortcut.binding(&loaded), || Ok(()))
+            .bind(&mut reloaded, index, binding, || Ok(()))
             .unwrap();
     }
     assert_eq!(reloaded, keys);
     assert_eq!(*fresh_registry.0.borrow(), *registry.0.borrow());
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn clearing_a_registration_releases_only_that_key() {
+    let registry = Registrations::default();
+    let area = "Ctrl+Alt+F8".parse().unwrap();
+    let video = "Ctrl+Alt+F9".parse().unwrap();
+    registry.register(area).unwrap();
+    registry.register(video).unwrap();
+    let mut slot = Some(area);
+
+    registration::clear_registration(&mut slot, |key| registry.unregister(key)).unwrap();
+    assert_eq!(slot, None);
+    assert_eq!(*registry.0.borrow(), HashSet::from([video]));
+    registration::clear_registration(&mut slot, |_| panic!("empty slot has no key")).unwrap();
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn refused_release_keeps_the_last_confirmed_slot() {
+    let key = "Ctrl+Alt+F8".parse().unwrap();
+    let mut slot = Some(key);
+    let error = registration::clear_registration(&mut slot, |key| {
+        Err(global_hotkey::Error::FailedToUnRegister(key))
+    })
+    .unwrap_err();
+    assert_eq!(slot, Some(key));
+    assert!(error.to_string().contains("Не удалось освободить"));
 }
 
 #[cfg(any(windows, target_os = "macos"))]

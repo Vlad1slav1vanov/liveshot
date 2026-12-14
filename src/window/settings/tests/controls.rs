@@ -171,6 +171,67 @@ fn tab_clicks_and_keyboard_navigation_agree_after_resizing() {
     }
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn video_area_shortcut_offers_assignment_manual_input_cancel_and_reset() {
+    let mut screen = Screen::new(720, 648, 1.);
+    screen.view.page = Shortcuts;
+    let index = SHORTCUTS
+        .iter()
+        .position(|shortcut| shortcut.command() == crate::model::Command::VideoArea)
+        .unwrap();
+    let video = SHORTCUTS
+        .iter()
+        .position(|shortcut| shortcut.command() == crate::model::Command::Video)
+        .unwrap();
+    assert_eq!(screen.data.labels[index], "Не назначено");
+    let assign = Action::Key(index);
+    let reset = Action::Setting(Set::Reset(index));
+    let manual = Action::Setting(Set::Manual(index));
+    let cancel = Action::Setting(Set::Cancel);
+    let hits = screen.draw(None);
+    let row = hits.iter().find(|hit| hit.action == assign).unwrap();
+    let monitor_row = hits
+        .iter()
+        .find(|hit| hit.action == Action::Key(video))
+        .unwrap();
+    assert!(row.bounds.top() < monitor_row.bounds.top());
+
+    for (editing, actions) in [
+        (None, &[assign, reset][..]),
+        (Some((index, "", false)), &[assign, cancel, manual][..]),
+        (Some((index, "Ctrl+Alt+F8", true)), &[assign, cancel][..]),
+    ] {
+        let hits = screen.view.draw(
+            &mut screen.canvas,
+            &mut screen.fonts,
+            &mut screen.state,
+            None,
+            1.,
+            false,
+            Content {
+                editing,
+                ..screen.data.content()
+            },
+        );
+        for &action in actions {
+            let hit = hits.iter().find(|hit| hit.action == action).unwrap();
+            let target = target_at(&hits, center(hit)).unwrap();
+            screen.state.press(Some(target));
+            assert_eq!(screen.state.release(Some(target.action)), Some(action));
+            screen.state.keyboard_focus(Some(action));
+            assert_eq!(
+                screen.key(NamedKey::Enter, false),
+                KeyOutcome::Action(action)
+            );
+        }
+        assert_eq!(
+            hits.iter().any(|hit| hit.action == reset),
+            editing.is_none()
+        );
+    }
+}
+
 #[test]
 fn toggle_hover_and_press_only_tint_the_track() {
     let mut screen = Screen::new(720, 648, 1.);

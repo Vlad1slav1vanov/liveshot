@@ -73,6 +73,11 @@ impl NativeKeys {
         )
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn unbind(&mut self, index: usize) -> Result<()> {
+        registration::clear_registration(&mut self.keys[index], |key| self.manager.unregister(key))
+    }
+
     pub fn action(&self, id: u32) -> Option<Command> {
         command_for_id(&self.keys, id)
     }

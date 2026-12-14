@@ -124,3 +124,24 @@ fn one_shot_action_is_frozen_at_launch_and_never_follows_a_mode_change() {
         }
     }
 }
+
+#[test]
+fn video_area_opens_with_an_empty_frame_selection_and_waits_for_explicit_recording() {
+    use super::super::input::release_canvas;
+    let settings = Settings {
+        area_action: ShotAction::Save,
+        ..Settings::default()
+    };
+    let mut editor = Plan::new(Command::VideoArea, &settings).editor(capture());
+    assert_eq!(editor.mode, CaptureMode::Video);
+    assert!(editor.rect.is_none());
+    assert!(!editor.can_start(CaptureMode::Video));
+
+    editor.press(Point::new(10., 10.), 4.);
+    editor.motion(Point::new(410., 310.));
+    assert!(!editor.can_start(CaptureMode::Video));
+    assert_eq!(release_canvas(&mut editor, Point::new(410., 310.)), None);
+    assert!(editor.can_start(CaptureMode::Video));
+    let bounds = editor.rect.unwrap();
+    assert_eq!((bounds.width(), bounds.height()), (400, 300));
+}

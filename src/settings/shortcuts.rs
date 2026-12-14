@@ -11,6 +11,8 @@ pub(crate) enum Shortcut {
     Video,
     #[cfg(windows)]
     Picker,
+    #[cfg(any(windows, target_os = "macos"))]
+    VideoArea,
 }
 
 // Register existing assignments first when migrating an older profile.
@@ -25,8 +27,19 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     Shortcut::Picker,
     #[cfg(target_os = "macos")]
     Shortcut::Gif,
+    #[cfg(any(windows, target_os = "macos"))]
+    Shortcut::VideoArea,
 ];
 pub(crate) const SHORTCUT_COUNT: usize = SHORTCUTS.len();
+
+impl Settings {
+    pub(crate) fn shortcut_bindings(&self) -> impl Iterator<Item = (usize, &str)> {
+        SHORTCUTS
+            .iter()
+            .enumerate()
+            .filter_map(|(i, shortcut)| shortcut.binding(self).map(|value| (i, value)))
+    }
+}
 
 impl Shortcut {
     pub(crate) fn command(self) -> Command {
@@ -39,6 +52,8 @@ impl Shortcut {
             Self::Video => Command::Video,
             #[cfg(windows)]
             Self::Picker => Command::PickColor,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::VideoArea => Command::VideoArea,
         }
     }
 
@@ -52,11 +67,13 @@ impl Shortcut {
             Self::Video => "Запись видео",
             #[cfg(windows)]
             Self::Picker => "Пипетка",
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::VideoArea => "Записать область",
         }
     }
 
-    pub(crate) fn binding(self, settings: &Settings) -> &str {
-        match self {
+    pub(crate) fn binding(self, settings: &Settings) -> Option<&str> {
+        let value = match self {
             Self::Area => &settings.area,
             Self::Full => &settings.full,
             #[cfg(any(windows, target_os = "macos"))]
@@ -65,20 +82,24 @@ impl Shortcut {
             Self::Video => &settings.video,
             #[cfg(windows)]
             Self::Picker => &settings.picker,
-        }
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::VideoArea => return settings.video_area.as_deref(),
+        };
+        Some(value)
     }
 
     pub(crate) fn set_binding(self, settings: &mut Settings, value: String) {
-        let binding = match self {
-            Self::Area => &mut settings.area,
-            Self::Full => &mut settings.full,
+        match self {
+            Self::Area => settings.area = value,
+            Self::Full => settings.full = value,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::Gif => &mut settings.gif,
+            Self::Gif => settings.gif = value,
             #[cfg(any(windows, target_os = "macos"))]
-            Self::Video => &mut settings.video,
+            Self::Video => settings.video = value,
             #[cfg(windows)]
-            Self::Picker => &mut settings.picker,
-        };
-        *binding = value;
+            Self::Picker => settings.picker = value,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::VideoArea => settings.video_area = Some(value),
+        }
     }
 }

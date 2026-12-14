@@ -13,9 +13,11 @@ impl Builder<'_> {
                 #[cfg(any(windows, target_os = "macos"))]
                 Shortcut::Gif => 2,
                 #[cfg(any(windows, target_os = "macos"))]
-                Shortcut::Video => 3,
+                Shortcut::VideoArea => 3,
+                #[cfg(any(windows, target_os = "macos"))]
+                Shortcut::Video => 4,
                 #[cfg(windows)]
-                Shortcut::Picker => 4,
+                Shortcut::Picker => 5,
             });
             for (row, (i, key)) in rows.into_iter().enumerate() {
                 if row > 0 {

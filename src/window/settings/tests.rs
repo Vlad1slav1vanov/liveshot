@@ -38,7 +38,10 @@ impl Default for Fixture {
     fn default() -> Self {
         let profile = Settings::default();
         let labels = std::array::from_fn(|i| {
-            NativeKeys::display_name(SHORTCUTS[i].binding(&profile)).unwrap()
+            SHORTCUTS[i]
+                .binding(&profile)
+                .and_then(NativeKeys::display_name)
+                .unwrap_or_else(|| "Не назначено".into())
         });
         Self {
             profile,
@@ -104,6 +107,17 @@ fn keyboard_stops_skip_hidden_rows_and_keep_tabs_together() {
     key(&mut view, &mut state, tab, true, false);
     assert_eq!(state.focus, Some(Action::Tab(Shortcuts)));
     let stops = view.stops.clone();
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        stops
+            .iter()
+            .filter_map(|(action, _)| match action {
+                Action::Key(i) => Some(SHORTCUTS[*i].command()),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        [crate::model::Command::Area, crate::model::Command::Full]
+    );
     for (action, _) in stops {
         key(&mut view, &mut state, tab, false, false);
         let targets = view.draw(

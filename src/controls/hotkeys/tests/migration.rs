@@ -17,10 +17,9 @@ fn legacy_settings_keep_the_custom_folder_and_prioritize_existing_shortcuts() {
     let registry = Registrations::default();
     let mut keys = [None; SHORTCUT_COUNT];
     let mut errors = Vec::new();
-    for (index, shortcut) in SHORTCUTS.iter().enumerate() {
-        if let Err(error) = registry.bind(&mut keys, index, shortcut.binding(&settings), || Ok(()))
-        {
-            errors.push((shortcut.command(), error));
+    for (index, binding) in settings.shortcut_bindings() {
+        if let Err(error) = registry.bind(&mut keys, index, binding, || Ok(())) {
+            errors.push((SHORTCUTS[index].command(), error));
         }
     }
     let gif = SHORTCUTS
@@ -65,14 +64,11 @@ fn picker_default_respects_legacy_and_external_registrations() {
             registry.register(picker).unwrap();
         }
         let mut keys = [None; SHORTCUT_COUNT];
-        for (index, shortcut) in SHORTCUTS.iter().enumerate() {
-            let result = registry.bind(&mut keys, index, shortcut.binding(&settings), || Ok(()));
-            if shortcut.command() != Command::PickColor {
+        for (index, binding) in settings.shortcut_bindings() {
+            let result = registry.bind(&mut keys, index, binding, || Ok(()));
+            if SHORTCUTS[index].command() != Command::PickColor {
                 result.unwrap();
-                assert_eq!(
-                    keys[index],
-                    Some(shortcut.binding(&settings).parse().unwrap())
-                );
+                assert_eq!(keys[index], Some(binding.parse().unwrap()));
             } else if let Some(expected) = &expected {
                 assert_eq!(
                     result.unwrap_err().downcast_ref::<BindingConflict>(),
@@ -94,9 +90,9 @@ fn existing_assignment_has_priority_over_the_video_default() {
     settings.area.clone_from(&settings.video);
     let registry = Registrations::default();
     let mut keys = [None; SHORTCUT_COUNT];
-    for (index, shortcut) in SHORTCUTS.iter().enumerate() {
-        let result = registry.bind(&mut keys, index, shortcut.binding(&settings), || Ok(()));
-        if shortcut.command() == Command::Video {
+    for (index, binding) in settings.shortcut_bindings() {
+        let result = registry.bind(&mut keys, index, binding, || Ok(()));
+        if SHORTCUTS[index].command() == Command::Video {
             assert!(matches!(
                 result.unwrap_err().downcast_ref(),
                 Some(BindingConflict::Command)
@@ -121,13 +117,8 @@ fn mac_gif_conflict_with_another_app_leaves_menu_and_other_keys_intact() {
         .iter()
         .position(|shortcut| shortcut.command() == Command::Gif)
         .unwrap();
-    for (index, shortcut) in SHORTCUTS.iter().enumerate() {
-        let result = registry.bind(
-            &mut registered,
-            index,
-            shortcut.binding(&profile),
-            || Ok(()),
-        );
+    for (index, binding) in profile.shortcut_bindings() {
+        let result = registry.bind(&mut registered, index, binding, || Ok(()));
         if index == gif {
             assert_eq!(
                 result.unwrap_err().downcast_ref::<BindingConflict>(),
@@ -177,11 +168,14 @@ fn mac_gif_default_is_registered_after_existing_assignments() {
     let mut legacy = Settings::load(&file).unwrap();
     let registry = Registrations::default();
     let mut keys = [None; SHORTCUT_COUNT];
-    for (index, shortcut) in SHORTCUTS.iter().enumerate() {
-        let result = registry.bind(&mut keys, index, shortcut.binding(&legacy), || Ok(()));
-        if shortcut.command() == Command::Gif {
+    let gif = SHORTCUTS
+        .iter()
+        .position(|shortcut| shortcut.command() == Command::Gif)
+        .unwrap();
+    for (index, binding) in legacy.shortcut_bindings() {
+        let result = registry.bind(&mut keys, index, binding, || Ok(()));
+        if index == gif {
             assert!(result.unwrap_err().is::<BindingConflict>());
-            assert_eq!(index, SHORTCUT_COUNT - 1);
             assert!(keys[index].is_none());
         } else {
             result.unwrap();
@@ -195,7 +189,6 @@ fn mac_gif_default_is_registered_after_existing_assignments() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
     assert_eq!(legacy.folder().as_ref(), Some(&folder));
 
-    let gif = SHORTCUT_COUNT - 1;
     let replacement = "Command+Shift+F9";
     registry
         .bind(&mut keys, gif, replacement, || {
@@ -205,9 +198,9 @@ fn mac_gif_default_is_registered_after_existing_assignments() {
     let saved = Settings::load(&file).unwrap();
     let registry = Registrations::default();
     let mut restarted = [None; SHORTCUT_COUNT];
-    for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+    for (index, binding) in saved.shortcut_bindings() {
         registry
-            .bind(&mut restarted, index, shortcut.binding(&saved), || Ok(()))
+            .bind(&mut restarted, index, binding, || Ok(()))
             .unwrap();
     }
     assert_eq!(keys, restarted);
@@ -217,4 +210,111 @@ fn mac_gif_default_is_registered_after_existing_assignments() {
     assert_eq!(command_for_id(&restarted, area.id()), Some(Command::Area));
     assert_eq!(Settings::destination(saved.directory).unwrap(), folder);
     assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+}
+
+#[test]
+fn video_area_registers_only_after_assignment_and_dispatches_after_reload() {
+    use crate::settings::Shortcut;
+
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("settings.json");
+    let new_profile = Settings::load(&file).unwrap();
+    let index = SHORTCUTS
+        .iter()
+        .position(|&shortcut| shortcut == Shortcut::VideoArea)
+        .unwrap();
+    assert_eq!(new_profile.video_area, None);
+    assert!(!new_profile.shortcut_bindings().any(|(i, _)| i == index));
+
+    std::fs::write(
+        &file,
+        serde_json::json!({
+            "directory": directory.path(),
+            "area": "Ctrl+Alt+F6",
+            "video": "Ctrl+Alt+F7"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut legacy = Settings::load(&file).unwrap();
+    assert_eq!(legacy.video_area, None);
+    assert!(!legacy.shortcut_bindings().any(|(i, _)| i == index));
+    let previous_bindings = legacy
+        .shortcut_bindings()
+        .map(|(i, value)| (i, value.to_owned()))
+        .collect::<Vec<_>>();
+    let region = "Ctrl+Alt+F8";
+    legacy
+        .update(&file, |next| {
+            Shortcut::VideoArea.set_binding(next, region.into())
+        })
+        .unwrap();
+
+    let reloaded = Settings::load(&file).unwrap();
+    assert_eq!(reloaded.directory.as_deref(), Some(directory.path()));
+    assert!(
+        reloaded.shortcut_bindings().eq(previous_bindings
+            .iter()
+            .map(|(i, value)| (*i, value.as_str()))
+            .chain([(index, region)]))
+    );
+    let registry = Registrations::default();
+    let mut keys = [None; SHORTCUT_COUNT];
+    for (i, binding) in reloaded.shortcut_bindings() {
+        registry.bind(&mut keys, i, binding, || Ok(())).unwrap();
+    }
+    let region: HotKey = region.parse().unwrap();
+    let video: HotKey = reloaded.video.parse().unwrap();
+    assert_eq!(command_for_id(&keys, region.id()), Some(Command::VideoArea));
+    assert_eq!(command_for_id(&keys, video.id()), Some(Command::Video));
+}
+
+#[test]
+fn video_area_rebinding_preserves_other_shortcuts_on_conflict_and_replacement() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("settings.json");
+    let mut settings = Settings {
+        video_area: Some("Ctrl+Alt+F8".into()),
+        ..Settings::default()
+    };
+    settings.write(&file).unwrap();
+    let registry = Registrations::default();
+    let reserved = "Ctrl+Alt+F9".parse().unwrap();
+    registry.register(reserved).unwrap();
+    let mut keys = [None; SHORTCUT_COUNT];
+    for (i, binding) in settings.shortcut_bindings() {
+        registry.bind(&mut keys, i, binding, || Ok(())).unwrap();
+    }
+    let before = keys;
+    let index = SHORTCUTS
+        .iter()
+        .position(|shortcut| shortcut.command() == Command::VideoArea)
+        .unwrap();
+    for (binding, conflict) in [
+        (settings.video.as_str(), BindingConflict::Command),
+        ("Ctrl+Alt+F9", BindingConflict::System),
+    ] {
+        let error = registry
+            .bind(&mut keys, index, binding, || {
+                panic!("conflict must not be saved")
+            })
+            .unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&conflict));
+        assert_eq!(keys, before);
+        assert_eq!(Settings::load(&file).unwrap(), settings);
+    }
+
+    let replacement = "Ctrl+Alt+F10";
+    registry
+        .bind(&mut keys, index, replacement, || {
+            settings.update(&file, |next| {
+                SHORTCUTS[index].set_binding(next, replacement.into())
+            })
+        })
+        .unwrap();
+    assert_eq!(keys[index], Some(replacement.parse().unwrap()));
+    assert!(!registry.0.borrow().contains(&before[index].unwrap()));
+    keys[index] = before[index];
+    assert_eq!(keys, before);
+    assert_eq!(Settings::load(&file).unwrap(), settings);
 }
