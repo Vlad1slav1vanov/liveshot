@@ -33,6 +33,11 @@ impl App {
             WindowEvent::ModifiersChanged(m) => {
                 self.modifiers = m.state();
                 self.update_binding_preview();
+                if let Some(editor) = &mut self.editor
+                    && editor.set_pen_straight(self.modifiers.shift_key())
+                {
+                    self.redraw();
+                }
             }
             WindowEvent::Focused(true) if self.editor.is_none() => {
                 ui.refresh_preferences();

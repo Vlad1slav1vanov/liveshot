@@ -79,7 +79,7 @@ fn recording_modes_share_the_last_region_without_mutating_the_annotation_history
     assert!(matches!(&editor.history.marks[1].shape, Shape::Text(_, text) if text=="Тест"));
     editor.undo();
     assert!(
-        matches!(&editor.history.marks[0].shape, Shape::Pen(points) if points[0]==Point::new(60.,80.))
+        matches!(&editor.history.marks[0].shape, Shape::Pen(stroke) if stroke.visible_points()[0] == Point::new(60., 80.))
     );
 }
 

@@ -1,6 +1,6 @@
 use super::{
     CaptureMode, Editor, EditorCursor, Handle, LineEdit, Mark, Tool,
-    annotation::{Extents, Shape},
+    annotation::{Extents, PenStroke, Shape},
     selection::{Gesture, contains},
 };
 use crate::model::Point;
@@ -94,7 +94,7 @@ impl Editor {
             Tool::Select => return,
             Tool::Arrow => Shape::Arrow(p, p),
             Tool::Box => Shape::Box(p, p),
-            Tool::Pen => Shape::Pen(vec![p]),
+            Tool::Pen => Shape::Pen(PenStroke::new(p)),
             Tool::Text => Shape::Text(p, String::new()),
         };
 
@@ -154,11 +154,31 @@ impl Editor {
 
         match &mut draft.shape {
             Shape::Arrow(_, b) | Shape::Box(_, b) if *b != p => *b = p,
-            Shape::Pen(points) if points.last() != Some(&p) => {
-                points.push(p);
+            Shape::Pen(stroke) => {
+                if !stroke.push(p) {
+                    return false;
+                }
                 extents.include(p);
             }
             _ => return false,
+        }
+        self.draft_revision = self.draft_revision.wrapping_add(1);
+        true
+    }
+
+    pub(crate) fn set_pen_straight(&mut self, straight: bool) -> bool {
+        let Some(Gesture::Draw(_)) = self.gesture else {
+            return false;
+        };
+        let Some(Mark {
+            shape: Shape::Pen(stroke),
+            ..
+        }) = &mut self.draft
+        else {
+            return false;
+        };
+        if !stroke.set_straight(straight) {
+            return false;
         }
         self.draft_revision = self.draft_revision.wrapping_add(1);
         true

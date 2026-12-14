@@ -27,8 +27,60 @@ pub enum Tool {
 pub(super) enum Shape {
     Arrow(Point, Point),
     Box(Point, Point),
-    Pen(Vec<Point>),
+    Pen(PenStroke),
     Text(Point, String),
+}
+
+pub(super) struct PenStroke {
+    points: Vec<Point>,
+    segment: Option<[Point; 2]>,
+}
+
+impl PenStroke {
+    pub(super) fn new(start: Point) -> Self {
+        Self {
+            points: vec![start],
+            segment: None,
+        }
+    }
+
+    pub(super) fn set_straight(&mut self, straight: bool) -> bool {
+        if self.segment.is_some() == straight {
+            return false;
+        }
+        self.segment = straight.then(|| [self.points[0], self.points[self.points.len() - 1]]);
+        self.points.len() > 2
+    }
+
+    pub(super) fn push(&mut self, point: Point) -> bool {
+        if self.points.last() == Some(&point) {
+            return false;
+        }
+        self.points.push(point);
+        if let Some([_, end]) = &mut self.segment {
+            *end = point;
+        }
+        true
+    }
+
+    pub(super) fn visible_points(&self) -> &[Point] {
+        match &self.segment {
+            Some([start, end]) if start == end => &self.points[..1],
+            Some(segment) => segment,
+            None => &self.points,
+        }
+    }
+
+    pub(super) fn uses_running_bounds(&self) -> bool {
+        self.segment.is_none() && self.points.len() > 1
+    }
+
+    pub(super) fn finish(&mut self) {
+        if self.segment.is_some() {
+            self.points = self.visible_points().to_vec();
+            self.segment = None;
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -103,8 +155,8 @@ impl Mark {
                 }
                 bounds
             }
-            Shape::Pen(points) => {
-                let (&first, rest) = points.split_first()?;
+            Shape::Pen(stroke) => {
+                let (&first, rest) = stroke.visible_points().split_first()?;
                 let mut bounds = Extents::new(first);
                 if rest.is_empty() {
                     bounds.include(Point::new(first.x + 0.01, first.y));
@@ -160,8 +212,8 @@ impl Mark {
                     path.line_to(right.x, right.y);
                 }
             }
-            Shape::Pen(points) => {
-                let Some((a, rest)) = points.split_first() else {
+            Shape::Pen(stroke) => {
+                let Some((a, rest)) = stroke.visible_points().split_first() else {
                     return;
                 };
 

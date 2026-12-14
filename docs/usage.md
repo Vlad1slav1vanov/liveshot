@@ -39,7 +39,7 @@ These are the defaults. The menu shows current assignments. A shortcut targets t
 3. For a screenshot, choose Copy (Копировать) or Save (Сохранить) to pick a PNG filename. Cancelling the dialog keeps your edits.
 4. To record that area, select GIF and the red circle, or Video and Start recording (Начать запись). In Video you can toggle microphone and system audio separately. A crossed-out icon means off. Use the cross, Cancel (Отмена) or Esc to cancel. Switching back to Screenshot before starting restores your annotations and undo history. Annotations stay out of recordings.
 
-**Annotate.** Choose the arrow, rectangle, pen or text tool. Click it again to deselect. Press Enter to finish a caption. The color square opens a palette, gradient and HEX field such as `#2D7FF9`. Widths of 2, 3, 5 or 8 pixels apply to subsequent strokes.
+**Annotate.** Choose the arrow, rectangle, pen or text tool. Click it again to deselect. Hold Shift while drawing with the pen to make a straight line. Press Enter to finish a caption. The color square opens a palette, gradient and HEX field such as `#2D7FF9`. Widths of 2, 3, 5 or 8 pixels apply to subsequent strokes.
 
 **Use the keyboard.** Tab and Shift+Tab move between the canvas, tools, modes and actions. Use arrows, Enter and Space inside a group. Enter on an empty canvas selects the entire screen. Arrow keys move a finished selection one pixel. Hold Shift to move the right or bottom edge, or Alt (Option on Mac) for left or top. Keyboard adjustment cancels the automatic action for that selection.
 

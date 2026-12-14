@@ -284,6 +284,40 @@ fn pen_preview_matches_full_rasterization_at_crossings_and_joins() {
 }
 
 #[test]
+fn pen_shift_repaints_both_geometries_over_committed_marks() {
+    for (width, height, scale) in [(860, 480, 1.), (710, 391, 1.25)] {
+        let mut editor = editor();
+        let mut preview = Preview::default();
+        let mut canvas = Pixmap::new(width, height).unwrap();
+        let mut fonts = Fonts::default();
+        editor.press(Point::new(45., 32.), 6.);
+        editor.release(Point::new(776., 438.));
+        editor.apply(EditAction::Tool(Tool::Arrow));
+        editor.press(Point::new(125., 130.), 6.);
+        editor.release(Point::new(280., 245.));
+
+        editor.apply(EditAction::Tool(Tool::Pen));
+        editor.apply(EditAction::SetWidth(5));
+        editor.press(Point::new(185.1, 200.6), 6.);
+        editor.motion(Point::new(225.4, 330.3));
+        editor.motion(Point::new(313.8, 220.1));
+        compare(&mut preview, &mut canvas, &mut fonts, &editor, scale);
+
+        assert!(editor.set_pen_straight(true));
+        assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, scale).full);
+        assert!(editor.motion(Point::new(267.4, 188.5)));
+        assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, scale).full);
+        assert!(editor.set_pen_straight(false));
+        assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, scale).full);
+
+        assert!(editor.set_pen_straight(true));
+        assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, scale).full);
+        editor.release(Point::new(404.3, 246.8));
+        assert!(!compare(&mut preview, &mut canvas, &mut fonts, &editor, scale).full);
+    }
+}
+
+#[test]
 fn selection_tint_matches_tiny_skia_source_over() {
     let mut optimized = Pixmap::new(256, 256).unwrap();
     for (i, pixel) in optimized

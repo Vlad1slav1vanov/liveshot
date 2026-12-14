@@ -95,7 +95,126 @@ fn pen_keeps_intermediate_motion_and_the_release_point() {
     let [mark] = editor.history.marks.as_slice() else {
         panic!("expected one stroke")
     };
-    assert!(matches!(&mark.shape, Shape::Pen(points) if points == &[start, middle, another, last]));
+    assert!(
+        matches!(&mark.shape, Shape::Pen(stroke) if stroke.visible_points() == [start, middle, another, last])
+    );
+}
+
+#[test]
+fn pen_shift_switches_geometry_and_retains_motion_while_held() {
+    let mut editor = editor();
+    editor.press(Point::new(15., 20.), 6.);
+    editor.release(Point::new(100., 100.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+
+    let start = Point::new(25., 35.);
+    let bend = Point::new(40., 75.);
+    let middle = Point::new(65., 50.);
+    let later = Point::new(80., 72.);
+    let edge = Point::new(100., 30.);
+    let viewport = tiny_skia::Rect::from_xywh(0., 0., 700., 500.).unwrap();
+    let draft_points = |editor: &Editor| {
+        let Shape::Pen(stroke) = &editor.draft.as_ref().unwrap().shape else {
+            panic!("expected a pen draft");
+        };
+        stroke.visible_points().to_vec()
+    };
+
+    editor.press(start, 6.);
+    assert!(!editor.set_pen_straight(true));
+    editor.motion(bend);
+    editor.motion(middle);
+    assert_eq!(draft_points(&editor), [start, middle]);
+    let straight = editor
+        .draft_bounds(Transform::identity(), viewport)
+        .unwrap();
+    assert!(!editor.set_pen_straight(true));
+    assert!(editor.set_pen_straight(false));
+    assert_eq!(draft_points(&editor), [start, bend, middle]);
+    assert_ne!(
+        editor
+            .draft_bounds(Transform::identity(), viewport)
+            .unwrap()
+            .0,
+        straight.0
+    );
+    assert!(editor.set_pen_straight(true));
+    editor.motion(later);
+    assert!(editor.motion(Point::new(108., 30.)));
+    assert_eq!(draft_points(&editor), [start, edge]);
+    assert!(!editor.motion(Point::new(120., 30.)));
+    assert!(editor.set_pen_straight(false));
+    assert_eq!(draft_points(&editor), [start, bend, middle, later, edge]);
+
+    editor.release(Point::new(130., 30.));
+    let [mark] = editor.history.marks.as_slice() else {
+        panic!("expected one stroke");
+    };
+    assert!(
+        matches!(&mark.shape, Shape::Pen(stroke) if stroke.visible_points() == [start, bend, middle, later, edge])
+    );
+}
+
+#[test]
+fn straight_pen_exports_the_final_endpoint_and_undoes_one_mark() {
+    let mut editor = editor();
+    let mut fonts = Fonts::default();
+    editor.press(Point::new(10., 10.), 6.);
+    editor.release(Point::new(270., 240.));
+    editor.apply(EditAction::Tool(Tool::Arrow));
+    editor.press(Point::new(25., 40.), 6.);
+    editor.release(Point::new(70., 40.));
+    let previous = editor.export(&mut fonts).unwrap();
+
+    editor.apply(EditAction::Tool(Tool::Pen));
+    editor.apply(EditAction::Color);
+    editor.choose_preset(3);
+    editor.apply(EditAction::SetWidth(8));
+    editor.press(Point::new(60., 60.), 6.);
+    editor.set_pen_straight(true);
+    editor.motion(Point::new(70., 155.));
+    editor.motion(Point::new(175., 80.));
+    editor.release(Point::new(180., 180.));
+
+    let output = editor.export(&mut fonts).unwrap();
+    let near_endpoint = output.pixel(161, 161).unwrap();
+    assert_eq!(
+        [
+            near_endpoint.red(),
+            near_endpoint.green(),
+            near_endpoint.blue()
+        ],
+        [56, 142, 255]
+    );
+    assert_eq!(output.pixel(109, 112), Some(near_endpoint));
+    for (x, y) in [(109, 117), (60, 145), (165, 70)] {
+        assert_eq!(output.pixel(x, y), previous.pixel(x, y));
+    }
+    assert_eq!(editor.history.marks.len(), 2);
+    editor.undo();
+    assert_eq!(editor.export(&mut fonts).unwrap(), previous);
+}
+
+#[test]
+fn straight_pen_returning_to_the_start_exports_a_single_dot() {
+    let mut editor = editor();
+    let mut fonts = Fonts::default();
+    editor.press(Point::new(10., 10.), 6.);
+    editor.release(Point::new(220., 180.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    let start = Point::new(80., 70.);
+
+    editor.press(start, 6.);
+    editor.release(start);
+    let dot = editor.export(&mut fonts).unwrap();
+    assert!(dot.pixel(70, 60).unwrap().green() < 255);
+    editor.undo();
+
+    editor.press(start, 6.);
+    editor.set_pen_straight(true);
+    editor.motion(Point::new(100., 120.));
+    editor.release(start);
+    assert_eq!(editor.export(&mut fonts).unwrap(), dot);
 }
 
 #[test]
@@ -110,6 +229,35 @@ fn cancelling_a_pen_before_its_next_frame_discards_the_in_flight_gesture() {
     assert!(!editor.motion(Point::new(65., 55.)));
     editor.release(Point::new(67., 54.));
     assert!(editor.history.marks.is_empty());
+}
+
+#[test]
+fn pen_shift_only_changes_an_active_pen_draft_and_cancellation_discards_it() {
+    let mut editor = editor();
+    editor.press(Point::new(15., 20.), 6.);
+    editor.release(Point::new(100., 100.));
+    editor.apply(EditAction::Tool(Tool::Pen));
+    assert!(!editor.set_pen_straight(true));
+    let start = Point::new(25., 35.);
+    let bend = Point::new(40., 75.);
+    let end = Point::new(65., 50.);
+    editor.press(start, 6.);
+    editor.motion(bend);
+    editor.motion(end);
+    assert!(editor.set_pen_straight(true));
+    editor.cancel_gesture();
+    assert!(!editor.set_pen_straight(false));
+    editor.release(end);
+    assert!(editor.history.marks.is_empty());
+
+    editor.apply(EditAction::Tool(Tool::Arrow));
+    editor.press(start, 6.);
+    editor.motion(end);
+    assert!(!editor.set_pen_straight(true));
+    assert!(matches!(
+        &editor.draft.as_ref().unwrap().shape,
+        Shape::Arrow(a, b) if (*a, *b) == (start, end)
+    ));
 }
 
 #[test]

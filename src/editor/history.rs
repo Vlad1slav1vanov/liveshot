@@ -31,9 +31,12 @@ impl History {
 
 impl Editor {
     pub fn finish(&mut self) {
-        if let Some(mark) = self.draft.take()
+        if let Some(mut mark) = self.draft.take()
             && !matches!(&mark.shape, Shape::Text(_,s) if s.is_empty())
         {
+            if let Shape::Pen(stroke) = &mut mark.shape {
+                stroke.finish();
+            }
             self.history.marks.push(mark);
             self.history.change = Change::Append {
                 from: self.history.revision,

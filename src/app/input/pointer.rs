@@ -107,6 +107,7 @@ impl App {
                     point,
                     HANDLE_RADIUS * ui.window.scale_factor() as f32 / view.scale,
                 );
+                editor.set_pen_straight(self.modifiers.shift_key());
                 self.pressed = true;
                 ui.canvas_active(true);
                 Some(InputKind::Press)

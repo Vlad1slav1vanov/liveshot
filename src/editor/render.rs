@@ -15,10 +15,10 @@ pub(crate) fn take_draft_raster_time() -> std::time::Duration {
 impl Editor {
     pub fn draft_bounds(&self, transform: Transform, viewport: Rect) -> Option<(u64, Rect)> {
         let mark = self.draft.as_ref()?;
-        // A dot has a short synthetic segment, so use the exact one-point
-        // geometry until the first distinct motion arrives.
+        // A dot has a short synthetic segment, and a straight stroke can shrink.
+        // Only a freehand path with distinct motion can reuse its accumulated bounds.
         let bounds = match (&mark.shape, self.gesture) {
-            (Shape::Pen(points), Some(Gesture::Draw(extents))) if points.len() > 1 => {
+            (Shape::Pen(stroke), Some(Gesture::Draw(extents))) if stroke.uses_running_bounds() => {
                 extents.screen(transform, mark.width)
             }
             _ => mark.bounds(transform, viewport),
