@@ -28,6 +28,39 @@ impl Builder<'_> {
                         Style::Toggle(s.audio.enabled(input)),
                     )],
                 );
+                let (volume_label, volume) = match input {
+                    AudioInput::Microphone => ("Громкость микрофона", s.mic_volume),
+                    AudioInput::System => ("Громкость системы", s.system_volume),
+                };
+                b.row(
+                    &format!("{volume_label} · {volume} %"),
+                    "",
+                    vec![
+                        Button::new(
+                            Setting(Set::Profile(ProfileChange::Volume(input, false))),
+                            "−",
+                            Style::Button,
+                        )
+                        .enabled(volume > 10),
+                        Button::new(
+                            Setting(Set::Profile(ProfileChange::Volume(input, true))),
+                            "+",
+                            Style::Button,
+                        )
+                        .enabled(volume < 100),
+                    ],
+                );
+                if input == AudioInput::Microphone {
+                    b.row(
+                        "Очистка микрофона",
+                        "Ослабляет дыхание и фон в паузах",
+                        vec![Button::new(
+                            Setting(Set::Profile(ProfileChange::MicCleanup)),
+                            "",
+                            Style::Toggle(s.mic_cleanup),
+                        )],
+                    );
+                }
             }
         });
         self.card("GIF и видео", |b| {

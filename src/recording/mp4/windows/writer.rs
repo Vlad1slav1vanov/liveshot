@@ -10,7 +10,7 @@ use windows::{
 
 #[cfg(test)]
 #[path = "verify.rs"]
-pub(super) mod verify;
+pub(in crate::recording::mp4) mod verify;
 
 type Object = *mut c_void;
 type Create = unsafe extern "system" fn(*mut Object) -> HRESULT;

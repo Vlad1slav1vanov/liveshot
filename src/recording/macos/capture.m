@@ -3,7 +3,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 typedef void (*FrameCallback)(void *, const uint8_t *, size_t, size_t, size_t);
-typedef void (*AudioCallback)(void *, bool, int64_t, uint32_t, const float *, const float *, size_t, size_t);
+typedef void (*AudioCallback)(void *, bool, int64_t, uint32_t, const float *, const float *, size_t, size_t, bool);
 
 static char *message(NSString *text) { return strdup(text.UTF8String ?: "Ошибка захвата"); }
 static int64_t ticks(CMTime time) {
@@ -19,6 +19,8 @@ int64_t ls_host_time(void) { return ticks(CMClockGetTime(CMClockGetHostTimeClock
 @property(strong) id frame;
 @property(strong) NSMutableArray *micPackets;
 @property(strong) NSMutableArray *systemPackets;
+@property BOOL micLostPackets;
+@property BOOL systemLostPackets;
 @property(copy) NSString *failure;
 @property CGDirectDisplayID display;
 @property BOOL hasScreen;
@@ -35,9 +37,15 @@ int64_t ls_host_time(void) { return ticks(CMClockGetTime(CMClockGetHostTimeClock
     }
     return self;
 }
-- (void)append:(CMSampleBufferRef)sample to:(NSMutableArray *)list {
-    if (list.count >= 128)
+- (void)append:(CMSampleBufferRef)sample microphone:(BOOL)mic {
+    NSMutableArray *list = mic ? self.micPackets : self.systemPackets;
+    if (list.count >= 128) {
         [list removeObjectAtIndex:0];
+        if (mic)
+            self.micLostPackets = YES;
+        else
+            self.systemLostPackets = YES;
+    }
     [list addObject:(__bridge id)sample];
 }
 - (void)stream:(SCStream *)stream
@@ -46,7 +54,7 @@ int64_t ls_host_time(void) { return ticks(CMClockGetTime(CMClockGetHostTimeClock
     if (!CMSampleBufferIsValid(sample))
         return;
     if (type == SCStreamOutputTypeAudio) {
-        [self append:sample to:self.systemPackets];
+        [self append:sample microphone:NO];
     } else if (type == SCStreamOutputTypeScreen && CMSampleBufferGetImageBuffer(sample)) {
         NSArray *items = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
         NSNumber *status = items.firstObject[SCStreamFrameInfoStatus];
@@ -57,7 +65,7 @@ int64_t ls_host_time(void) { return ticks(CMClockGetTime(CMClockGetHostTimeClock
 - (void)captureOutput:(AVCaptureOutput *)output
     didOutputSampleBuffer:(CMSampleBufferRef)sample
            fromConnection:(AVCaptureConnection *)connection {
-    [self append:sample to:self.micPackets];
+    [self append:sample microphone:YES];
 }
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     dispatch_async(self.queue, ^{
@@ -228,7 +236,7 @@ char *ls_capture_open(uint32_t displayID, bool system, bool mic, bool cursor, bo
     }
 }
 
-static NSString *readAudio(CMSampleBufferRef sample, bool mic, CMClockRef clock, void *ctx,
+static NSString *readAudio(CMSampleBufferRef sample, bool mic, bool lost, CMClockRef clock, void *ctx,
                            AudioCallback audio) {
     const AudioStreamBasicDescription *f =
         CMAudioFormatDescriptionGetStreamBasicDescription(CMSampleBufferGetFormatDescription(sample));
@@ -254,42 +262,53 @@ static NSString *readAudio(CMSampleBufferRef sample, bool mic, CMClockRef clock,
         return @"Недопустимая временная метка звука";
     float *const *channels = pcm.floatChannelData;
     audio(ctx, mic, ticks(pts), (uint32_t)f->mSampleRate, channels[0],
-          channels[f->mChannelsPerFrame > 1 ? 1 : 0], pcm.stride, (size_t)count);
+          channels[f->mChannelsPerFrame > 1 ? 1 : 0], pcm.stride, (size_t)count, lost);
     return nil;
 }
 
 char *ls_capture_poll(void *handle, void *ctx, FrameCallback video, AudioCallback audio) {
     @autoreleasepool {
         LSVideoCapture *capture = (__bridge LSVideoCapture *)handle;
-        if (!CGDisplayIsOnline(capture.display))
-            return message(@"Монитор записи отключён");
+        BOOL displayOnline = CGDisplayIsOnline(capture.display);
         __block id frame;
         __block NSArray *mic, *system;
+        __block BOOL lostMic = NO, lostSystem = NO;
         __block NSString *failure;
         dispatch_sync(capture.queue, ^{
-            frame = capture.frame;
-            capture.frame = nil;
+            if (video) {
+                frame = capture.frame;
+                capture.frame = nil;
+            }
             if (audio) {
                 mic = capture.micPackets;
                 capture.micPackets = [NSMutableArray array];
                 system = capture.systemPackets;
                 capture.systemPackets = [NSMutableArray array];
+                lostMic = capture.micLostPackets;
+                lostSystem = capture.systemLostPackets;
+                capture.micLostPackets = NO;
+                capture.systemLostPackets = NO;
             }
             failure = capture.failure;
         });
-        if (failure)
-            return message(failure);
+        NSString *streamFailure = failure;
         for (id packet in system) {
-            failure = readAudio((__bridge CMSampleBufferRef)packet, false, nil, ctx, audio);
+            failure = readAudio((__bridge CMSampleBufferRef)packet, false, lostSystem, nil, ctx, audio);
+            lostSystem = NO;
             if (failure)
                 return message([@"Системный звук: " stringByAppendingString:failure]);
         }
         for (id packet in mic) {
-            failure = readAudio((__bridge CMSampleBufferRef)packet, true, capture.mic.synchronizationClock,
+            failure = readAudio((__bridge CMSampleBufferRef)packet, true, lostMic, capture.mic.synchronizationClock,
                                 ctx, audio);
+            lostMic = NO;
             if (failure)
                 return message([@"Микрофон: " stringByAppendingString:failure]);
         }
+        if (!displayOnline)
+            return message(@"Монитор записи отключён");
+        if (streamFailure)
+            return message(streamFailure);
         if (frame) {
             CVPixelBufferRef pixels = CMSampleBufferGetImageBuffer((__bridge CMSampleBufferRef)frame);
             if (CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)

@@ -4,6 +4,8 @@
 
 Use a Git checkout, Rust 1.100.0 with Cargo, rust-docs, Clippy and rustfmt, Python 3.11+ and the native build tools. Use the MSVC C++ build tools and Windows SDK on Windows or Xcode command line tools on macOS. On Debian 12 install `build-essential ca-certificates git pkg-config python3 binutils fontconfig fonts-dejavu-core libxkbcommon-dev libx11-dev libwayland-dev`. Run from the repository root. On Windows use `python` for `python3`.
 
+Use [the build command for your platform](development.md#checks-and-local-builds) to package the current native target. Each command prints its packages under `dist/native-*/packages/`.
+
 ```sh
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
@@ -46,6 +48,8 @@ The [0.1.0 rehearsal report](release-verification.md) records the tested revisio
 
 Use **Check Liveshot** on a pull request, a push to main or a manual run. These runs have read access and never create tags or releases. Each `package-<triple>` artifact contains the expected packages for that target and one JSON report per format. Check their commits against the run’s checkout SHA. The merge commit tested for a pull request may differ from its branch tip.
 
+From WSL, run `./scripts/build-all.sh OWNER/REPO BRANCH` with an authenticated GitHub CLI account that can dispatch the workflow. It prints the selected commit and run URL, then verifies and saves that run’s bundle under `dist/release-preview/<run-id>/`. This bundle has the check builds, including locally signed macOS apps. The separate `release-candidate` workflow produces the final signed macOS assets for publication.
+
 Download `release-preview` from the same run. It contains `notes.md`, `manifest.json`, `commit.txt` and an `assets` directory. The assets contain six portable archives, including the Windows ARM64 ZIP, three installers and `SHA256SUMS.txt`. From the assets directory run `sha256sum --check SHA256SUMS.txt` on Linux or `shasum -a 256 -c SHA256SUMS.txt` on Mac. On Windows compare `Get-FileHash -Algorithm SHA256` for each file against the matching line.
 
 To reproduce assembly locally, check out that exact commit, extract the native artifacts under `packages/package-<triple>/` and run `python3 scripts/release.py assemble packages bundle` with a fresh output directory. Review the notes and verify the checksums in `bundle/assets`.
@@ -81,7 +85,8 @@ Use clean systems without development tools. Cover Windows x64 and macOS 14+ on 
 1. Download the candidate installer and match its hash. Complete the graphical wizard. Launch Liveshot from Start or Applications and verify the actual process path and version. Check the tray or menu bar and a screen capture. On each Mac, grant screen and microphone permissions as prompted and verify an MP4 with microphone input. On Windows, record SmartScreen’s result under the machine’s normal policy.
 2. Use the published v0.1.0 ZIP, change the save folder, shortcuts and recording settings, and save a capture. Quit the old copy, run the candidate installer and verify the values and files. If the portable copy uses Windows start at login, update its shortcut from the installed app and confirm its target.
 3. Repeat with an older installed build using the same installer identifiers. For the first release with installers, use a test build with a lower version. Confirm the new version starts from the same path and loads the profile. Check Windows removal in Settings, including the Start Menu and installed copy’s startup shortcut. The test profile and captures should still be present.
-4. Compare the acceptance record against the final asset hashes and confirm the remaining release checks for capture, annotation, PNG export and supported recording functions. Keep the release in draft if a required result is missing.
+4. On Windows, test the extra tasks in both installer languages. Check the desktop shortcut and startup both selected and cleared, the final launch checkbox, and the taskbar guide. Sign in again to check background launch, then disable startup in Windows and verify the installer shows and preserves that state on update. Test a conflicting desktop shortcut, a ZIP copy with startup enabled, and an unattended install. Uninstall through Settings and recheck which shortcuts and files remain.
+5. Compare the acceptance record against the final asset hashes and confirm the remaining release checks for capture, annotation, PNG export and supported recording functions. Keep the release in draft if a required result is missing.
 
 ### Windows ARM64 portable
 

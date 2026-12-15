@@ -13,6 +13,10 @@ pub(crate) enum ProfileChange {
     #[cfg(any(windows, target_os = "macos"))]
     Audio(AudioInput),
     #[cfg(any(windows, target_os = "macos"))]
+    MicCleanup,
+    #[cfg(any(windows, target_os = "macos"))]
+    Volume(AudioInput, bool),
+    #[cfg(any(windows, target_os = "macos"))]
     Area(ShotAction),
     #[cfg(any(windows, target_os = "macos"))]
     Full(ShotAction),
@@ -42,6 +46,20 @@ impl ProfileChange {
                     AudioInput::System => &mut profile.audio.system,
                 };
                 *value = !*value;
+            }
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::MicCleanup => profile.mic_cleanup = !profile.mic_cleanup,
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Volume(input, increase) => {
+                let value = match input {
+                    AudioInput::Microphone => &mut profile.mic_volume,
+                    AudioInput::System => &mut profile.system_volume,
+                };
+                *value = if increase {
+                    value.saturating_add(10).min(100)
+                } else {
+                    value.saturating_sub(10).max(10)
+                };
             }
             #[cfg(any(windows, target_os = "macos"))]
             Self::Area(action) => profile.area_action = action,

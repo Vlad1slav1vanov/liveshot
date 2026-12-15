@@ -9,18 +9,16 @@ use super::{
 };
 use crate::settings::AudioSources;
 use anyhow::{Context, Result};
-use audio::Input;
+use audio::Capture;
 use desktop::Desktop;
 use std::sync::OnceLock;
-use windows::Win32::{
-    Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator},
-    System::Com::*,
-};
+use windows::Win32::System::Com::*;
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 pub(super) use writer::Writer;
 #[cfg(test)]
 pub(super) use writer::verify::{
-    controls as verify_controls, effects as verify_effects, motion as verify_motion,
+    controls as verify_controls, decoded_audio, effects as verify_effects, motion as verify_motion,
+    video_flashes,
 };
 
 pub(super) struct Apartment;
@@ -61,7 +59,7 @@ enum Screen {
 
 pub(super) struct Source {
     desktop: Screen,
-    inputs: Vec<Input>,
+    audio: Option<Capture>,
     pub frame: Frame,
     ready: bool,
 }
@@ -76,36 +74,24 @@ impl Source {
                 .context("Запись без курсора недоступна. Проверьте монитор или включите «Записывать курсор» в настройках записи и повторите попытку.")?;
             (Screen::Cursorless(source), frame)
         };
-        let mut inputs = Vec::new();
-        if audio.microphone || audio.system {
-            let devices: IMMDeviceEnumerator =
-                unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
-            for (enabled, mic, name) in [
-                (audio.microphone, true, "Микрофон"),
-                (audio.system, false, "Системный звук"),
-            ] {
-                if enabled {
-                    inputs.push(Input::new(&devices, mic).context(name)?);
-                }
-            }
-        }
+        let audio = Capture::start(audio)?;
         Ok(Self {
             desktop,
-            inputs,
+            audio,
             frame,
             ready: false,
         })
     }
 
-    pub fn poll(&mut self, mixer: &mut Mixer) -> Result<bool> {
-        for input in &mut self.inputs {
-            let name = if input.microphone {
-                "Микрофон"
-            } else {
-                "Системный звук"
-            };
-            input.drain(mixer).context(name)?;
+    pub fn poll_audio(&mut self, mixer: &mut Mixer) -> Result<()> {
+        if let Some(audio) = &mut self.audio {
+            audio.poll(mixer)?;
         }
+        Ok(())
+    }
+
+    pub fn poll(&mut self, mixer: &mut Mixer) -> Result<bool> {
+        self.poll_audio(mixer)?;
         match &mut self.desktop {
             Screen::Desktop(desktop) => desktop.poll(&mut self.frame, &mut self.ready),
             Screen::Cursorless(source) => source.poll(&mut self.frame),

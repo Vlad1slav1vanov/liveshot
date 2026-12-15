@@ -4,6 +4,46 @@ use crate::model::AudioInput;
 use std::path::Path;
 
 #[test]
+fn audio_mix_defaults_and_recovers_individual_profile_fields() {
+    use crate::settings::AudioMix;
+    assert_eq!(Settings::default().audio_mix(), AudioMix::default());
+    let older: Settings =
+        serde_json::from_str(r#"{"audio":{"microphone":true,"system":false},"directory":"Clips"}"#)
+            .unwrap();
+    assert_eq!(older.audio_mix(), AudioMix::default());
+    assert!(older.audio.microphone && !older.audio.system);
+    assert_eq!(older.directory.as_deref(), Some(Path::new("Clips")));
+    for bad in ["0", "101", "15", "null", "false", "\"40\"", "60.5"] {
+        let text = format!(
+            r#"{{"mic_cleanup":false,"mic_volume":{},"system_volume":40,"area":"Ctrl+Alt+F8"}}"#,
+            bad
+        );
+        let settings: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            settings.audio_mix(),
+            AudioMix {
+                cleanup: false,
+                microphone: 100,
+                system: 40
+            }
+        );
+        assert_eq!(settings.area, "Ctrl+Alt+F8");
+    }
+    let path = tempfile::tempdir().unwrap();
+    let profile = path.path().join("settings.json");
+    let mut settings = older;
+    settings
+        .update(&profile, |s| {
+            s.mic_volume = 10;
+            s.mic_cleanup = false;
+        })
+        .unwrap();
+    assert!(settings.update(path.path(), |s| s.mic_volume = 90).is_err());
+    assert_eq!(settings, Settings::load(&profile).unwrap());
+    assert_eq!(settings.mic_volume, 10);
+}
+
+#[test]
 fn save_dialog_creates_and_uses_the_default_folder() {
     let pictures = tempfile::tempdir().unwrap();
     let default = pictures.path().join("Liveshot");

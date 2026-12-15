@@ -46,6 +46,11 @@ fn run() -> Result<()> {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if let Some(code) = platform::startup::installer_shortcut_command() {
+        std::process::exit(code);
+    }
+
     if let Err(e) = run() {
         eprintln!("Liveshot: {e:#}");
         #[cfg(target_os = "windows")]

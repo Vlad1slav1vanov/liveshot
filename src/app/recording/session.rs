@@ -5,7 +5,7 @@ use crate::{
         effects::{Controller, Effects},
         gif, mp4,
     },
-    settings::{AudioSources, Settings},
+    settings::{AudioMix, AudioSources, Settings},
 };
 use anyhow::{Context, Result, ensure};
 use std::{path::PathBuf, time::Instant};
@@ -32,6 +32,7 @@ impl Source {
 pub(super) struct Options {
     pub(super) effects: Effects,
     audio: AudioSources,
+    pub(super) audio_mix: AudioMix,
     directory: Option<PathBuf>,
     pub(super) show_cursor: bool,
 }
@@ -62,6 +63,7 @@ impl Options {
                         mp4::Options {
                             effects: self.effects,
                             audio: self.audio,
+                            audio_mix: self.audio_mix,
                             show_cursor: self.show_cursor,
                             // Notifications may be enabled on another display
                             // while the first frame is no longer available.
@@ -121,6 +123,7 @@ impl Run {
         let options = Options {
             effects: controls.effects.clone(),
             audio: settings.audio,
+            audio_mix: settings.audio_mix(),
             show_cursor: settings.show_cursor,
             directory: settings.directory.clone(),
         };

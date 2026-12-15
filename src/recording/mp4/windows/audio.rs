@@ -4,6 +4,10 @@ use super::{
 };
 use anyhow::{Context, Result, ensure};
 use std::slice;
+
+#[cfg(test)]
+mod probe;
+mod worker;
 use windows::{
     Win32::{
         Media::Audio::*,
@@ -11,6 +15,7 @@ use windows::{
     },
     core::GUID,
 };
+pub(super) use worker::Capture;
 
 struct Format {
     rate: u32,
@@ -97,7 +102,6 @@ pub(super) struct Input {
     capture: IAudioCaptureClient,
     format: Format,
     pub microphone: bool,
-    next_time: Option<i64>,
 }
 
 impl Input {
@@ -137,17 +141,27 @@ impl Input {
                 capture,
                 format,
                 microphone,
-                next_time: None,
             })
         }
     }
 
+    #[cfg(test)]
     pub fn drain(&mut self, mixer: &mut Mixer) -> Result<()> {
+        self.read(|mic, packet, _, _, _| mixer.push(mic, packet))
+    }
+
+    fn read(&mut self, mut receive: impl FnMut(bool, Packet, u64, u64, u32)) -> Result<()> {
         unsafe {
             while self.capture.GetNextPacketSize()? > 0 {
                 let (mut data, mut count, mut flags, mut time) = (std::ptr::null_mut(), 0, 0, 0);
-                self.capture
-                    .GetBuffer(&mut data, &mut count, &mut flags, None, Some(&mut time))?;
+                let mut position = 0;
+                self.capture.GetBuffer(
+                    &mut data,
+                    &mut count,
+                    &mut flags,
+                    Some(&mut position),
+                    Some(&mut time),
+                )?;
                 let read = if count == 0 || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
                     Ok(vec![[0.; 2]; count as usize])
                 } else {
@@ -165,22 +179,25 @@ impl Input {
                 };
                 self.capture.ReleaseBuffer(count)?;
                 let samples = read?;
+                let raw_time = time;
                 let duration = i64::from(count) * SECOND / i64::from(self.format.rate);
-                let time = if flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 == 0 {
+                let reliable = flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 == 0;
+                let time = if reliable {
                     i64::try_from(time)?
-                } else if flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 {
-                    clock() - duration
                 } else {
-                    self.next_time.unwrap_or_else(|| clock() - duration)
+                    clock() - duration
                 };
-                self.next_time = Some(time + duration);
-                mixer.push(
+                receive(
                     self.microphone,
                     Packet {
-                        time,
-                        rate: self.format.rate,
-                        samples,
+                        position: Some(position),
+                        reliable,
+                        discontinuity: flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0,
+                        ..Packet::new(time, self.format.rate, samples)
                     },
+                    position,
+                    raw_time,
+                    flags,
                 );
             }
         }

@@ -1,4 +1,6 @@
 mod audio;
+#[cfg(test)]
+mod audio_probe;
 #[cfg(any(windows, test))]
 mod cursor;
 mod frame;
@@ -23,7 +25,10 @@ use super::{
     effects::{Effects, Sample},
     paint::{Channels, Overlay},
 };
-use crate::{settings::AudioSources, storage};
+use crate::{
+    settings::{AudioMix, AudioSources},
+    storage,
+};
 use anyhow::{Context, Result};
 use audio::{Mixer, SECOND};
 use frame::Frame;
@@ -47,6 +52,7 @@ impl std::error::Error for Cancelled {}
 
 pub(crate) struct Options {
     pub audio: AudioSources,
+    pub audio_mix: AudioMix,
     pub show_cursor: bool,
     pub effects: Effects,
     pub preview: bool,
@@ -92,6 +98,9 @@ pub(crate) fn save(
 trait Pictures {
     fn frame(&mut self) -> &mut Frame;
     fn poll(&mut self, mixer: &mut Mixer) -> Result<bool>;
+    fn poll_audio(&mut self, _mixer: &mut Mixer) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl Pictures for platform::Source {
@@ -100,6 +109,9 @@ impl Pictures for platform::Source {
     }
     fn poll(&mut self, mixer: &mut Mixer) -> Result<bool> {
         self.poll(mixer)
+    }
+    fn poll_audio(&mut self, mixer: &mut Mixer) -> Result<()> {
+        self.poll_audio(mixer)
     }
 }
 
@@ -156,7 +168,7 @@ fn encode(
     let audio = options.audio;
     let has_audio = audio.microphone || audio.system;
     let mut writer = platform::Writer::new(path, source.frame().size, has_audio)?;
-    let mut mixer = Mixer::new(audio);
+    let mut mixer = Mixer::with_mix(audio, options.audio_mix);
     let deadline = Instant::now() + Duration::from_secs(8);
     let wall = wait_for_picture(stop, deadline, || source.poll(&mut mixer))?;
     let origin = platform::clock();
@@ -178,7 +190,11 @@ fn encode(
             Err(RecvTimeoutError::Disconnected) => Some(Instant::now()),
             Err(RecvTimeoutError::Timeout) => None,
         };
-        let update = source.poll(&mut mixer);
+        let update = if stopped.is_some() {
+            source.poll_audio(&mut mixer).map(|()| false)
+        } else {
+            source.poll(&mut mixer)
+        };
         let stopped = stopped.or_else(|| stop.try_recv().ok());
         let now = stopped.unwrap_or_else(Instant::now);
         let elapsed = (now.saturating_duration_since(wall).as_nanos() / 100) as i64;
@@ -206,6 +222,12 @@ fn encode(
             (_, None) => break end,
         }
         if has_audio {
+            // The desktop read and encoder may have blocked since the last
+            // drain, while the independent audio capture kept receiving.
+            if let Err(error) = source.poll_audio(&mut mixer) {
+                interrupted = Some(format!("{error:#}"));
+                break end;
+            }
             // Endpoint packets arrive in batches after their presentation time.
             audio_until(
                 &mut writer,
@@ -215,6 +237,18 @@ fn encode(
             )?;
         }
     };
+    if has_audio {
+        let deadline = Instant::now()
+            + if interrupted.is_some() {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(100)
+            };
+        if let Err(error) = timeline::collect_tail(&mut source, &mut mixer, origin + end, deadline)
+        {
+            interrupted.get_or_insert_with(|| format!("{error:#}"));
+        }
+    }
     drop(source);
     let finalize = (|| -> Result<()> {
         if has_audio {

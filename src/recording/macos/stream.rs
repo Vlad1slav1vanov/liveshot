@@ -10,7 +10,7 @@ use tiny_skia::IntSize;
 
 type VideoCallback = extern "C" fn(*mut c_void, *const u8, usize, usize, usize);
 type AudioCallback =
-    extern "C" fn(*mut c_void, bool, i64, u32, *const f32, *const f32, usize, usize);
+    extern "C" fn(*mut c_void, bool, i64, u32, *const f32, *const f32, usize, usize, bool);
 
 unsafe extern "C" {
     fn ls_capture_close(handle: *mut c_void);
@@ -27,7 +27,7 @@ unsafe extern "C" {
     fn ls_capture_poll(
         handle: *mut c_void,
         ctx: *mut c_void,
-        video: VideoCallback,
+        video: Option<VideoCallback>,
         audio: Option<AudioCallback>,
     ) -> *mut c_char;
 }
@@ -100,27 +100,34 @@ impl DisplayStream {
         mut picture: impl FnMut(&[u8], usize) -> Result<()>,
         audio: Option<&mut AudioSink<'_>>,
     ) -> Result<bool> {
+        self.poll_inner(&mut picture, Some(receive_frame), audio)
+    }
+
+    pub(in crate::recording) fn poll_audio(&mut self, audio: &mut AudioSink<'_>) -> Result<()> {
+        self.poll_inner(&mut |_, _| Ok(()), None, Some(audio))?;
+        Ok(())
+    }
+
+    fn poll_inner(
+        &mut self,
+        picture: &mut dyn FnMut(&[u8], usize) -> Result<()>,
+        video: Option<VideoCallback>,
+        audio: Option<&mut AudioSink<'_>>,
+    ) -> Result<bool> {
         let callback = audio.is_some().then_some(receive_audio as AudioCallback);
         let mut batch = Batch {
             display_size: self.display_size,
-            picture: &mut picture,
+            picture,
             audio,
             result: Ok(false),
         };
         // Both callbacks are synchronous. No borrow survives the native poll.
-        check(unsafe {
-            ls_capture_poll(
-                self.handle.0,
-                (&raw mut batch).cast(),
-                receive_frame,
-                callback,
-            )
-        })?;
+        check(unsafe { ls_capture_poll(self.handle.0, (&raw mut batch).cast(), video, callback) })?;
         batch.result
     }
 }
 
-type AudioSink<'a> = dyn FnMut(bool, i64, u32, Vec<[f32; 2]>) + 'a;
+type AudioSink<'a> = dyn FnMut(bool, i64, u32, Vec<[f32; 2]>, bool) + 'a;
 
 struct Batch<'a, 'b> {
     display_size: IntSize,
@@ -184,6 +191,7 @@ extern "C" fn receive_audio(
     right: *const f32,
     stride: usize,
     count: usize,
+    discontinuity: bool,
 ) {
     let batch = unsafe { &mut *ctx.cast::<Batch>() };
 
@@ -192,7 +200,7 @@ extern "C" fn receive_audio(
         .map(|i| unsafe { [*left.add(i * stride), *right.add(i * stride)] })
         .collect();
 
-    sink(microphone, time, rate, samples);
+    sink(microphone, time, rate, samples, discontinuity);
 }
 
 #[cfg(test)]
@@ -206,7 +214,8 @@ mod tests {
         for with_audio in [false, true] {
             let mut rows = Vec::new();
             let mut packets = Vec::new();
-            let mut sound = |mic, time, rate, samples| packets.push((mic, time, rate, samples));
+            let mut sound =
+                |mic, time, rate, samples, lost| packets.push((mic, time, rate, samples, lost));
             let mut picture = |data: &[u8], stride| {
                 rows.extend_from_slice(&data[stride..stride + 12]);
                 Ok(())
@@ -222,13 +231,26 @@ mod tests {
             assert!(matches!(batch.result, Ok(true)));
             let pcm = [0.25f32, 0.75];
             if with_audio {
-                receive_audio(ctx, true, 43, 48_000, pcm.as_ptr(), pcm.as_ptr(), 1, 2);
+                receive_audio(
+                    ctx,
+                    true,
+                    43,
+                    48_000,
+                    pcm.as_ptr(),
+                    pcm.as_ptr(),
+                    1,
+                    2,
+                    true,
+                );
             }
             receive_frame(ctx, pixels.as_ptr(), 16, 2, 2);
             assert!(batch.result.is_err());
             assert_eq!(rows, [0x33; 12]);
             if with_audio {
-                assert_eq!(packets, [(true, 43, 48_000, vec![[0.25; 2], [0.75; 2]])]);
+                assert_eq!(
+                    packets,
+                    [(true, 43, 48_000, vec![[0.25; 2], [0.75; 2]], true)]
+                );
             } else {
                 assert!(packets.is_empty());
             }

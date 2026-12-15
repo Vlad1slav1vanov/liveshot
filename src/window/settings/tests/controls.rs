@@ -307,6 +307,107 @@ fn keyboard_scrolls_to_both_recording_effects_and_accepts_mouse_input() {
 
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
+fn audio_settings_are_reachable_and_save_independently_at_minimum_width() {
+    use crate::model::AudioInput::{Microphone, System};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.json");
+    for dark in [false, true] {
+        let mut screen = Screen::new(384, 280, 1.);
+        screen.dark = dark;
+        screen.view.page = Recording;
+        screen.state.keyboard_focus(Some(Action::Tab(Recording)));
+        screen.draw(None);
+        let cleanup = Action::Setting(Set::Profile(ProfileChange::MicCleanup));
+        let quieter = Action::Setting(Set::Profile(ProfileChange::Volume(System, false)));
+        for action in [cleanup, quieter] {
+            for _ in 0..screen.view.stops.len() {
+                screen.key(NamedKey::Tab, false);
+                if screen.state.focus == Some(action) {
+                    break;
+                }
+            }
+            assert_eq!(screen.state.focus, Some(action));
+            let hits = screen.draw(None);
+            let target = *hits.iter().find(|t| t.action == action).unwrap();
+            assert!(target.bounds.right() <= 384.);
+            let focused = screen.canvas.clone();
+            screen.state.keyboard_focus(None);
+            screen.draw(None);
+            assert_ne!(screen.canvas, focused);
+            screen.state.keyboard_focus(Some(action));
+            screen
+                .view
+                .key(&mut screen.state, NamedKey::Tab, true, false, 280.);
+            assert_ne!(screen.state.focus, Some(action));
+            screen.key(NamedKey::Tab, false);
+            assert_eq!(screen.state.focus, Some(action));
+            assert_eq!(
+                screen.key(NamedKey::Enter, false),
+                KeyOutcome::Action(action)
+            );
+            assert_eq!(
+                screen.key(NamedKey::Space, false),
+                KeyOutcome::Action(action)
+            );
+            assert_eq!(screen.key(NamedKey::Space, true), KeyOutcome::Consumed);
+            let target = target_at(&hits, center(&target));
+            screen.state.press(target);
+            assert_eq!(screen.state.release(target.map(|t| t.action)), Some(action));
+            let Action::Setting(Set::Profile(change)) = action else {
+                unreachable!()
+            };
+            screen
+                .data
+                .profile
+                .update(&path, |s| change.apply(s))
+                .unwrap();
+        }
+        let profile = &mut screen.data.profile;
+        assert!(!profile.mic_cleanup);
+        assert_eq!((profile.mic_volume, profile.system_volume), (100, 90));
+        assert!(!profile.audio.microphone && profile.audio.system);
+        profile
+            .update(&path, |s| {
+                ProfileChange::Volume(Microphone, false).apply(s);
+                ProfileChange::Audio(Microphone).apply(s);
+            })
+            .unwrap();
+        let change = ProfileChange::Volume(Microphone, false);
+        let failed = profile
+            .update(temp.path(), |s| change.apply(s))
+            .unwrap_err();
+        assert_eq!(profile.mic_volume, 90);
+        let action = Action::Setting(Set::Profile(change));
+        screen.view.error = Some((action, format!("{failed:#}")));
+        let layout = layout::build(
+            &screen.view,
+            &mut screen.fonts,
+            384.,
+            1.,
+            &screen.data.content(),
+        );
+        let index = layout
+            .rows
+            .iter()
+            .position(|row| row.button().is_some_and(|(_, b)| b.action == action))
+            .unwrap();
+        assert!(matches!(
+            layout.rows[index + 2].item,
+            layout::Item::Text(_, layout::Ink::Error)
+        ));
+        screen
+            .data
+            .profile
+            .update(&path, |s| change.apply(s))
+            .unwrap();
+        let saved = Settings::load(&path).unwrap();
+        assert!(saved.audio.microphone && !saved.mic_cleanup);
+        assert_eq!((saved.mic_volume, saved.system_volume), (80, 90));
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
 fn effects_keep_saved_values_and_use_the_recording_cursor_for_the_pause_hint() {
     let mut screen = Screen::new(720, 780, 1.);
     screen.view.page = Recording;

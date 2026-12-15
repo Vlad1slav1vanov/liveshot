@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -96,6 +97,73 @@ class BundleTests(unittest.TestCase):
         arm_asset.write_bytes(arm_asset.read_bytes() + b"x")
         with self.assertRaisesRegex(ValueError, "SHA256"):
             release.verify_bundle(self.bundle, self.number, self.commit)
+
+    @unittest.skipUnless(sys.platform == "linux", "The full-build launcher runs in WSL")
+    def test_preview_launcher_verifies_its_own_workflow_before_saving(self):
+        self.assemble()
+        checkout = self.root / "checkout"
+        scripts = checkout / "scripts"
+        scripts.mkdir(parents=True)
+        for name in ("build-all.sh", "release.py", "targets.py"):
+            shutil.copyfile(release.ROOT / "scripts" / name, scripts / name)
+        gh = self.root / "gh"
+        gh.write_text("""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import shutil
+import sys
+
+args = sys.argv[1:]
+mode = os.environ["LIVESHOT_TEST_MODE"]
+bundle = Path(os.environ["LIVESHOT_TEST_BUNDLE"])
+metadata = Path(os.environ["LIVESHOT_TEST_METADATA"])
+revision = "a" * 40
+if args[:3] == ["api", "--method", "POST"]:
+    if "ref=main" not in args or mode == "forbidden":
+        sys.exit(1)
+    print(42)
+elif args[:3] == ["api", "--method", "GET"]:
+    resource = args[3].split("/")[-1]
+    if resource == "liveshot":
+        print("Vlad1slav1vanov/liveshot")
+    elif resource == "commits":
+        print(revision)
+    else:
+        assert f"ref={revision}" in args
+        print((metadata / resource).read_text(encoding="utf-8"), end="")
+elif args[:3] == ["run", "view", "42"]:
+    print("b" * 40 if mode == "moved" else revision)
+elif args[:3] == ["run", "watch", "42"]:
+    assert "--exit-status" in args
+    sys.exit(1 if mode == "failed" else 0)
+elif args[:3] == ["run", "download", "42"]:
+    assert "release-preview" in args
+    destination = Path(args[args.index("--dir") + 1])
+    shutil.copytree(bundle, destination)
+    if mode == "corrupt":
+        (destination / "assets" / "SHA256SUMS.txt").write_text("wrong")
+else:
+    sys.exit(f"Unexpected gh call: {args}")
+""", encoding="utf-8")
+        gh.chmod(0o755)
+        env = {**os.environ, "PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}",
+               "LIVESHOT_TEST_BUNDLE": str(self.bundle), "LIVESHOT_TEST_METADATA": str(release.ROOT)}
+        command = ["bash", str(scripts / "build-all.sh"), release.REPOSITORY.lower(), "main"]
+        success = subprocess.run(command, env={**env, "LIVESHOT_TEST_MODE": "success"},
+                                 text=True, capture_output=True, check=True)
+        self.assertIn("Verified packages:", success.stdout)
+        output = checkout / "dist/release-preview/42"
+        sums = output / "assets" / release.SUMS
+        original = sums.read_bytes()
+        for mode, message in (("forbidden", "permissions"), ("moved", "Branch moved"),
+                              ("failed", "did not succeed"), ("corrupt", "SHA256")):
+            with self.subTest(mode=mode):
+                result = subprocess.run(command, env={**env, "LIVESHOT_TEST_MODE": mode},
+                                        text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(sums.read_bytes(), original)
+                self.assertEqual(list(output.parent.iterdir()), [output])
 
     def test_unexpected_content(self):
         extra = self.files[0].parent / "unexpected.zip"

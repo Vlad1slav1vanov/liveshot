@@ -71,17 +71,19 @@ impl Source {
                 let offset = rect.y() as usize * stride + rect.x() as usize * 4;
                 frame.copy_region(&bytes[offset..], stride, Rotation::Upright)
             },
-            Some(&mut |microphone, time, rate, samples| {
-                mixer.push(
-                    microphone,
-                    Packet {
-                        time,
-                        rate,
-                        samples,
-                    },
-                );
-            }),
+            Some(&mut collect_audio(mixer)),
         )
+    }
+    pub fn poll_audio(&mut self, mixer: &mut Mixer) -> Result<()> {
+        self.stream.poll_audio(&mut collect_audio(mixer))
+    }
+}
+
+fn collect_audio(mixer: &mut Mixer) -> impl FnMut(bool, i64, u32, Vec<[f32; 2]>, bool) + '_ {
+    |microphone, time, rate, samples, discontinuity| {
+        let mut packet = Packet::new(time, rate, samples);
+        packet.discontinuity = discontinuity;
+        mixer.push(microphone, packet);
     }
 }
 

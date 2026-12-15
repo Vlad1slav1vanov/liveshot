@@ -1,6 +1,6 @@
 # Liveshot
 
-**English** · [Русский](README.ru.md) &nbsp; / &nbsp; [Downloads](https://github.com/Vlad1slav1vanov/liveshot/releases) · [User guide](docs/usage.md) · [MIT](LICENSE)
+**English** · [Русский](README.ru.md) &nbsp; / &nbsp; [Downloads](https://github.com/Vlad1slav1vanov/liveshot/releases) · [User guide](docs/usage.md) · [Development](docs/development.md) · [MIT](LICENSE)
 
 Capture a screen or a selection and mark it up with arrows, rectangles, freehand strokes and text. On Windows and Mac, switch the same selection to a looping GIF or an MP4 with microphone and system audio.
 
@@ -40,16 +40,23 @@ Compare the package’s SHA-256 with `SHA256SUMS.txt` from the same release and 
 | MP4 microphone and system audio | Yes | Yes | — |
 | HEX color picker | Yes | — | — |
 
+## See Liveshot in action
+
+**Capture a region, draw on it and save a PNG** · Windows, macOS and Linux
+
+![Liveshot selects a region of a project board, marks a row with the pen and confirms the PNG was saved](docs/capture-ui/demo-screenshot.gif)
+
+**Record a region as a GIF** · Windows and macOS
+
+![Liveshot switches the selected region to GIF, records changes on the board and plays a preview on the result card](docs/capture-ui/demo-gif-recording.gif)
+
+**Record and open an MP4** · Windows and macOS
+
+![Liveshot records a region with cursor highlighting, stops the recording and opens the saved MP4](docs/capture-ui/demo-video-recording.gif)
+
 ## Build from source
 
-Install [Rust](https://rustup.rs/) with Cargo and rust-docs, native build tools and Python 3.11+ for packaging. See [platform prerequisites and checks](docs/releasing.md#build-a-local-package).
-
-```sh
-cargo build --release --locked
-python3 scripts/package.py
-```
-
-On Windows use `python` for `python3`. Find local archives in `dist`.
+The [development guide](docs/development.md) walks you through cloning the repository, installing tools, running Liveshot locally, and building packages for one platform or all platforms from WSL.
 
 ## Contribute
 

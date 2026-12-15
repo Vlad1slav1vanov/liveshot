@@ -173,6 +173,33 @@ fn status_tracks_first_frame_and_frozen_audio_not_next_preferences() {
 }
 
 #[test]
+fn mp4_freezes_mix_settings_before_countdown_and_captures_next_profile() {
+    let now = Instant::now();
+    let mut settings = Settings {
+        countdown: 3,
+        system_volume: 50,
+        ..Settings::default()
+    };
+    let initial = settings.audio_mix();
+    let mut run = pending(Format::Mp4, &settings, now);
+    settings.mic_cleanup = false;
+    settings.system_volume = 20;
+    run.launch(|_, _, options| {
+        assert_eq!(options.audio_mix, initial);
+        anyhow::bail!("simulation stops after asserting the frozen options")
+    })
+    .unwrap_err();
+    settings.mic_volume = 80;
+    let next = settings.audio_mix();
+    let mut run = pending(Format::Mp4, &settings, now);
+    run.launch(|_, _, options| {
+        assert_eq!(options.audio_mix, next);
+        anyhow::bail!("simulation stops after asserting the new options")
+    })
+    .unwrap_err();
+}
+
+#[test]
 fn format_and_cursor_are_frozen_before_launch_and_failure_keeps_editor() {
     for format in [Format::Gif, Format::Mp4] {
         for show_cursor in [true, false] {

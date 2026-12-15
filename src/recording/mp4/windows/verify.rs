@@ -133,6 +133,58 @@ fn verify(clips: &[PathBuf], motion: bool) -> Result<()> {
     Ok(())
 }
 
+pub(in crate::recording::mp4) fn decoded_audio(path: &Path) -> Result<Option<Vec<[i16; 2]>>> {
+    let api = MediaFoundation::open()?;
+    let reader = open_reader(&api, path)?;
+    let audio = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+    unsafe {
+        if let Ok(track) = reader.GetNativeMediaType(audio, 0) {
+            ensure!(track.GetGUID(&MF_MT_SUBTYPE)? == MFAudioFormat_AAC);
+            ensure!(reader.GetNativeMediaType(2, 0).is_err());
+            reader.SetCurrentMediaType(audio, None, &api.audio_type(&MFAudioFormat_PCM)?)?;
+        } else {
+            ensure!(reader.GetNativeMediaType(1, 0).is_err());
+            return Ok(None);
+        }
+    }
+    let mut pcm = Vec::new();
+    read_samples(&reader, audio, |_, bytes| {
+        let (frames, remainder) = bytes.as_chunks::<4>();
+        ensure!(remainder.is_empty());
+        pcm.extend(
+            frames
+                .iter()
+                .map(|&[a, b, c, d]| [i16::from_le_bytes([a, b]), i16::from_le_bytes([c, d])]),
+        );
+        Ok(())
+    })?;
+    Ok(Some(pcm))
+}
+
+pub(in crate::recording::mp4) fn video_flashes(path: &Path) -> Result<Vec<i64>> {
+    let api = MediaFoundation::open()?;
+    let reader = open_reader(&api, path)?;
+    let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+    unsafe {
+        reader.SetCurrentMediaType(
+            video,
+            None,
+            &api.media_type(&MFMediaType_Video, &MFVideoFormat_NV12)?,
+        )?;
+    }
+    let mut flashes = Vec::new();
+    let mut bright = false;
+    read_samples(&reader, video, |pts, bytes| {
+        let next = bytes[0] > 170;
+        if next && !bright {
+            flashes.push(pts);
+        }
+        bright = next;
+        Ok(())
+    })?;
+    Ok(flashes)
+}
+
 fn read_samples(
     reader: &IMFSourceReader,
     stream: u32,

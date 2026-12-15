@@ -46,6 +46,44 @@ fn disabled<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
         .unwrap_or(false))
 }
 
+#[cfg(any(windows, target_os = "macos", test))]
+fn volume<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_u64()
+        .filter(|n| (10..=100).contains(n) && n % 10 == 0)
+        .map_or(100, |n| n as u8))
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AudioMix {
+    pub cleanup: bool,
+    pub microphone: u8,
+    pub system: u8,
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+impl Default for AudioMix {
+    fn default() -> Self {
+        Self {
+            cleanup: true,
+            microphone: 100,
+            system: 100,
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+impl Settings {
+    pub(crate) fn audio_mix(&self) -> AudioMix {
+        AudioMix {
+            cleanup: self.mic_cleanup,
+            microphone: self.mic_volume,
+            system: self.system_volume,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -83,6 +121,15 @@ pub struct Settings {
     pub video_area: Option<String>,
     #[cfg(any(windows, target_os = "macos", test))]
     pub audio: AudioSources,
+    #[cfg(any(windows, target_os = "macos", test))]
+    #[serde(deserialize_with = "enabled")]
+    pub mic_cleanup: bool,
+    #[cfg(any(windows, target_os = "macos", test))]
+    #[serde(deserialize_with = "volume")]
+    pub mic_volume: u8,
+    #[cfg(any(windows, target_os = "macos", test))]
+    #[serde(deserialize_with = "volume")]
+    pub system_volume: u8,
 }
 
 #[cfg(any(windows, target_os = "macos", test))]
@@ -145,6 +192,12 @@ impl Default for Settings {
             video_area: None,
             #[cfg(any(windows, target_os = "macos", test))]
             audio: AudioSources::default(),
+            #[cfg(any(windows, target_os = "macos", test))]
+            mic_cleanup: true,
+            #[cfg(any(windows, target_os = "macos", test))]
+            mic_volume: 100,
+            #[cfg(any(windows, target_os = "macos", test))]
+            system_volume: 100,
         }
     }
 }

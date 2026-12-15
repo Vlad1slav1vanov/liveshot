@@ -1,5 +1,11 @@
 # Пробная сборка Liveshot 0.1.0
 
+## Полный комплект из WSL
+
+15 декабря 2026 года команда `scripts/build-all.sh Vlad1slav1vanov/liveshot main` запустила [Check Liveshot № 49598703445](https://github.com/Vlad1slav1vanov/liveshot/actions/runs/49598703445) для опубликованной ревизии `15988c8a2776303a4672318625bb8d6749a6db70`. Все шесть нативных заданий завершились успешно. `release-preview` того же запуска сохранён в `dist/release-preview/49598703445/`. Проверены коммит, манифест и все девять файлов из `assets/SHA256SUMS.txt`. Сборка подтверждает получение комплекта из WSL для отправленной ветки.
+
+## Репетиция перед первым выпуском
+
 12 декабря 2026 года [GitHub Actions](https://github.com/Vlad1slav1vanov/liveshot/actions/runs/49020084777) подготовил пять архивов для [PR № 1](https://github.com/Vlad1slav1vanov/liveshot/pull/1). До и после прогона списки тегов и выпусков GitHub были пусты. Публикация не выполнялась.
 
 - Ветка PR на момент проверки — [`02944dc`](https://github.com/Vlad1slav1vanov/liveshot/commit/02944dcb3692bde9bc9501a2d310c30190afbba0).

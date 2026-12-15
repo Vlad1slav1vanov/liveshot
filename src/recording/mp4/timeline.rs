@@ -1,5 +1,5 @@
 use super::{
-    Cancelled,
+    Cancelled, Pictures,
     audio::{Mixer, RATE, SECOND},
     platform,
 };
@@ -24,6 +24,22 @@ pub(super) fn audio_until(
         writer.audio(&buffer[..size], start)?;
     }
     Ok(())
+}
+
+pub(super) fn collect_tail(
+    source: &mut impl Pictures,
+    mixer: &mut Mixer,
+    end: i64,
+    deadline: Instant,
+) -> Result<()> {
+    // The packet containing Stop may still be in the device when video ends.
+    loop {
+        source.poll_audio(mixer)?;
+        if mixer.caught_up(end) || Instant::now() >= deadline {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 pub(super) fn check_cancelled(stop: &Receiver<Instant>) -> Result<()> {

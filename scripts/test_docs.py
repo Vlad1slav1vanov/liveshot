@@ -37,18 +37,29 @@ def check_table(text):
 
 class DocumentationTests(unittest.TestCase):
     def test_links_and_downloads(self):
-        for name, other, guide in (("README.md", "README.ru.md", "docs/usage.md"),
-                                   ("README.ru.md", "README.md", "docs/usage.ru.md")):
+        for name, other, guide, dev in (
+            ("README.md", "README.ru.md", "docs/usage.md", "docs/development.md"),
+            ("README.ru.md", "README.md", "docs/usage.ru.md", "docs/development.ru.md"),
+        ):
             path = ROOT / name
             text = path.read_text(encoding="utf-8")
             check_links(path, text)
             check_table(text)
-            for url in (other, guide, "docs/capture-ui/editor.png", "LICENSE",
+            for url in (other, guide, dev, "docs/capture-ui/editor.png", "LICENSE",
                         "THIRD_PARTY_NOTICES.md", "https://github.com/Vlad1slav1vanov/liveshot/releases"):
                 self.assertIn(f"]({url})", text)
-            self.assertIn("cargo build --release --locked", text)
+            self.assertIn(f"]({(ROOT / dev).name})", (ROOT / guide).read_text(encoding="utf-8"))
+            development = (ROOT / dev).read_text(encoding="utf-8")
+            for command in ("git clone ", "cargo run --locked -- settings", "cargo build --release --locked",
+                            "scripts/build-all.sh", "scripts/build-windows.ps1",
+                            "scripts/build-linux.sh", "scripts/build-macos.sh"):
+                self.assertIn(command, development.replace("\\", "/"))
             self.assertNotIn("/releases/latest", text)
             self.assertNotIn("/releases/download/", text)
+            for gif in ("demo-screenshot.gif", "demo-gif-recording.gif", "demo-video-recording.gif"):
+                media = f"docs/capture-ui/{gif}"
+                self.assertRegex(text, rf"!\[[^\]\n]+\]\({re.escape(media)}\)")
+                self.assertEqual((ROOT / media).read_bytes()[:6], b"GIF89a")
         for path in (ROOT / "docs").glob("*.md"):
             check_links(path, path.read_text(encoding="utf-8"))
 

@@ -1,4 +1,6 @@
 use super::*;
+mod audio_quality;
+
 use audio::RATE;
 use std::{fs, path::PathBuf, sync::mpsc, thread};
 use tiny_skia::{IntRect, IntSize};
@@ -282,6 +284,7 @@ fn live_display_and_region_in_each_audio_mode() {
                     target,
                     Options {
                         audio: AudioSources { microphone, system },
+                        audio_mix: AudioMix::default(),
                         show_cursor,
                         effects: Effects::default(),
                         preview: true,
@@ -354,6 +357,7 @@ fn source_loss_publishes_aligned_fragment_with_metadata_without_preview() {
                     microphone: false,
                     system: false,
                 },
+                audio_mix: AudioMix::default(),
                 show_cursor: true,
                 effects: Effects::default(),
                 preview: false,

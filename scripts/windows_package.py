@@ -1,5 +1,6 @@
 """Compile and verify the Windows installer on a dedicated native runner."""
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import shutil
@@ -50,6 +51,16 @@ def uninstall_entry():
         return {name: winreg.QueryValueEx(key, name)[0] for name in ("DisplayName", "DisplayVersion", "InstallLocation")}
 
 
+def optional_shortcuts():
+    folders = json.loads(powershell(
+        "@([Environment]::GetFolderPath('DesktopDirectory'), "
+        "[Environment]::GetFolderPath('Startup')) | ConvertTo-Json -Compress"))
+    paths = [Path(folder) / "Liveshot.lnk" for folder in folders]
+    if not all(path.is_absolute() for path in paths):
+        raise ValueError("Windows did not report the per-user Desktop and Startup folders")
+    return {path: path.read_bytes() if path.is_file() else None for path in paths}
+
+
 @contextmanager
 def installed_app(archive, directory, number):
     directory = directory.resolve()
@@ -58,8 +69,11 @@ def installed_app(archive, directory, number):
     shortcut = programs / "Liveshot/Liveshot.lnk"
     if not programs.is_absolute() or uninstall_entry() is not None or shortcut.exists():
         raise ValueError("Verify the installer on a Windows user account without an existing Liveshot installation")
+    previous_shortcuts = optional_shortcuts()
     try:
         subprocess.run([archive.resolve(), *SILENT, "/SP-", f"/DIR={directory}"], timeout=120, check=True)
+        if optional_shortcuts() != previous_shortcuts:
+            raise ValueError(f"{archive.name}: silent installation changed Desktop or Startup shortcuts")
         entry = uninstall_entry()
         if (not entry or entry["DisplayName"] != "Liveshot" or entry["DisplayVersion"] != number
                 or Path(entry["InstallLocation"]).resolve() != directory):

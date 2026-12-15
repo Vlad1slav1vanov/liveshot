@@ -15,8 +15,8 @@ def report_name(kind):
     return f"report-{kind}.json"
 
 
-def version():
-    return tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+def version(manifest=ROOT / "Cargo.toml"):
+    return tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"]
 
 
 @dataclass(frozen=True)

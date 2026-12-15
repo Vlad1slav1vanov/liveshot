@@ -99,9 +99,84 @@ func verify(_ path: String, _ fixture: Fixture, hasAudio: Bool, width: Int, heig
     try require(audioReader.status == .completed && samples == 48_000 && peak > 8_000, "Missing control tone")
 }
 
+func decodeAudio(_ path: String, to output: String) async throws {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    let video = try await asset.loadTracks(withMediaType: .video)
+    let tracks = try await asset.loadTracks(withMediaType: .audio)
+    try require(video.count == 1 && tracks.count <= 1, "Unexpected track count")
+    var data = Data()
+    if let track = tracks.first {
+        let formats = try await track.load(.formatDescriptions)
+        try require(formats.first.map(CMFormatDescriptionGetMediaSubType) == kAudioFormatMPEG4AAC, "Expected AAC")
+        let reader = try AVAssetReader(asset: asset)
+        let pcm = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 48000,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false
+        ])
+        reader.add(pcm)
+        try require(reader.startReading(), "Cannot start audio decoder")
+        while let sample = pcm.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(sample) else {
+                throw VerificationError(description: "Missing decoded PCM")
+            }
+            let length = CMBlockBufferGetDataLength(block)
+            var bytes = Data(count: length)
+            let status = bytes.withUnsafeMutableBytes { raw -> OSStatus in
+                guard let destination = raw.baseAddress else { return -1 }
+                return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: destination)
+            }
+            try require(status == noErr, "Cannot read decoded PCM")
+            data.append(bytes)
+        }
+        try require(reader.status == .completed && !data.isEmpty, "Missing AAC frames")
+    }
+    try data.write(to: URL(fileURLWithPath: output))
+}
+
+func decodeFlashes(_ path: String, to output: String) async throws {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    let video = try await asset.loadTracks(withMediaType: .video)
+    try require(video.count == 1, "Expected one video track")
+    let reader = try AVAssetReader(asset: asset)
+    let frames = AVAssetReaderTrackOutput(track: video[0], outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+    ])
+    reader.add(frames)
+    try require(reader.startReading(), "Cannot start video decoder")
+    var wasBright = false
+    var times: [String] = []
+    while let sample = frames.copyNextSampleBuffer() {
+        guard let surface = CMSampleBufferGetImageBuffer(sample) else {
+            throw VerificationError(description: "Missing video frame")
+        }
+        let status = CVPixelBufferLockBaseAddress(surface, .readOnly)
+        try require(status == kCVReturnSuccess, "Cannot read pixels")
+        let bright = CVPixelBufferGetBaseAddress(surface)?.load(as: UInt8.self) ?? 0
+        CVPixelBufferUnlockBaseAddress(surface, .readOnly)
+        if bright > 170 && !wasBright {
+            let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            times.append(String(Int64((time * 10_000_000).rounded())))
+        }
+        wasBright = bright > 170
+    }
+    try require(reader.status == .completed, "Incomplete video")
+    try times.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
+}
+
 do {
     var clips = Array(CommandLine.arguments.dropFirst())
     switch clips.first {
+    case "--decode-flashes":
+        try require(clips.count == 3, "Expected the source clip and timestamp path")
+        try await decodeFlashes(clips[1], to: clips[2])
+    case "--decode-audio":
+        try require(clips.count == 3, "Expected the source clip and PCM output path")
+        try await decodeAudio(clips[1], to: clips[2])
     case "--effects":
         try require(clips.count == 2, "Expected the effects clip")
         try await verify(clips[1], .effects, hasAudio: false, width: 602, height: 402)

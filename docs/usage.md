@@ -20,6 +20,12 @@ On Windows, open **Settings → System → About** and check **System type**. Ch
 
 Version 0.1.0 uses ZIP names without `-portable`. To switch from a ZIP or update an installation, finish any capture, quit Liveshot and run the new installer. Your settings and saved captures carry over. If Windows start at login still points to an extracted copy, open the installed copy and choose Update (Обновить) under Settings → General → Start at login.
 
+### Pin Liveshot to the taskbar
+
+The Windows x64 wizard adds Liveshot to Start. Under **Select Additional Tasks**, you can add a desktop shortcut or start Liveshot in the background when you sign in. The final page lets you launch Liveshot right away.
+
+To keep Liveshot on the taskbar, search for it in Start, right-click the result, and choose **Pin to taskbar**. If Windows has disabled startup or the Startup shortcut still points to a copy from a ZIP, open **Настройки → Общие → Автозапуск** in the installed app and follow its status message.
+
 ## Quick start
 
 Look for a black cat in a white frame on a turquoise background. A red dot appears with the first recorded frame and disappears when saving begins.
@@ -101,6 +107,8 @@ For an area MP4, confirm the selection in Video mode and set Highlight cursor (�
 
 While recording the area, use the highlight button next to the timer. The button stays on the panel when the timer is hidden. If there is no room for the panel outside the capture area, use the system menu. The effect changes from the next frame, and with cursor recording off, the choice is saved for future recordings.
 
+To make your voice easier to hear over music, open Settings → Recording → Audio for the next video (Звук следующего видео). Use the minus and plus buttons to set microphone and system audio levels independently from 10% to 100%. Microphone cleanup (Очистка микрофона) is on by default and reduces low-frequency breath noise and background noise between phrases. Turn it off to record the original microphone sound at the chosen level. Levels and cleanup are fixed before the countdown.
+
 The panel shows the current MP4 audio sources. Changing audio sources or cursor visibility in Settings during capture affects the next recording. MP4 uses H.264 at a target 30 fps. Enabled sources share one AAC track. With both off, the file has video only. Windows N needs the Media Feature Pack. If Windows cannot capture MP4 without the pointer, turn on Record cursor and retry. This setting does not hide the desktop pointer.
 
 ## Find the result
@@ -122,4 +130,4 @@ The Linux menu offers screenshots, settings and quit. GIF, MP4, clipboard image 
 
 ## Build and verification
 
-Follow the [build and packaging guide](releasing.md). Read the [Windows](windows-verification.md) and [macOS and Linux](verification.md) reports in Russian for results by revision.
+Follow the [development guide](development.md) to run Liveshot from source or build packages. Read the [Windows](windows-verification.md) and [macOS and Linux](verification.md) reports in Russian for results by revision.

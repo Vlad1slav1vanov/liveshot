@@ -63,12 +63,12 @@ def checksums(files):
     return "".join(f"{digest(path)}  {path.name}\n" for path in sorted(files, key=lambda p: p.name))
 
 
-def release_notes(number, records, repository):
+def release_notes(number, records, repository, changelog=ROOT / "CHANGELOG.md"):
     if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repository):
         raise ValueError(f"Invalid GitHub repository: {repository}")
     base = f"https://github.com/{repository}/releases/download/v{number}"
     lines = [
-        info(number).rstrip(),
+        notes(changelog.read_text(encoding="utf-8"), number).rstrip(),
         "",
         "### Windows downloads / Загрузки для Windows",
         "",
@@ -128,7 +128,8 @@ def target_reports(folder, target, number, commit, *, public=False):
     return reports
 
 
-def verify_bundle(bundle, number, commit, *, public=False, repository=REPOSITORY):
+def verify_bundle(bundle, number, commit, *, public=False, repository=REPOSITORY,
+                  changelog=ROOT / "CHANGELOG.md"):
     assets = bundle / "assets"
     expected = {target.filename(number, kind): (target, kind)
                 for target in TARGETS.values() for kind in target.kinds}
@@ -147,7 +148,7 @@ def verify_bundle(bundle, number, commit, *, public=False, repository=REPOSITORY
         validate_record(record, assets / name, target, kind, number, commit, public=public)
     for triple in TARGETS:
         verify_pair([record for record in records if record["target"] == triple], triple)
-    if (bundle / "notes.md").read_text(encoding="utf-8") != release_notes(number, records, repository):
+    if (bundle / "notes.md").read_text(encoding="utf-8") != release_notes(number, records, repository, changelog):
         raise ValueError("Release notes do not match changelog and package manifest")
     return [*files, assets / SUMS]
 
@@ -218,8 +219,20 @@ def main():
     assemble_cmd.add_argument("packages", type=Path)
     assemble_cmd.add_argument("bundle", type=Path)
     assemble_cmd.add_argument("--signed", type=Path, help="Use the final notarized macOS artifacts")
+    preview_cmd = commands.add_parser("verify-preview", help="Verify a downloaded Check Liveshot bundle")
+    preview_cmd.add_argument("bundle", type=Path)
+    preview_cmd.add_argument("metadata", type=Path, help="Directory with Cargo.toml and CHANGELOG.md from the run")
+    preview_cmd.add_argument("repository")
+    preview_cmd.add_argument("revision")
     commands.add_parser("draft").add_argument("bundle", type=Path)
     args = parser.parse_args()
+    if args.action == "verify-preview":
+        try:
+            verify_bundle(args.bundle, version(args.metadata / "Cargo.toml"), args.revision,
+                          repository=args.repository, changelog=args.metadata / "CHANGELOG.md")
+        except (OSError, ValueError, KeyError) as error:
+            parser.exit(1, f"Preview verification failed: {error}\n")
+        return
     number = version()
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], encoding="utf-8").strip()
     if os.environ.get("GITHUB_SHA", commit) != commit:

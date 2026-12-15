@@ -1,6 +1,6 @@
 # Liveshot
 
-[English](README.md) · **Русский** &nbsp; / &nbsp; [Скачать](https://github.com/Vlad1slav1vanov/liveshot/releases) · [Руководство](docs/usage.ru.md) · [MIT](LICENSE)
+[English](README.md) · **Русский** &nbsp; / &nbsp; [Скачать](https://github.com/Vlad1slav1vanov/liveshot/releases) · [Руководство](docs/usage.ru.md) · [Разработка](docs/development.ru.md) · [MIT](LICENSE)
 
 Снимите весь экран или выделите область. Добавьте стрелки, прямоугольники, штрихи и подписи. На Windows и Mac ту же область можно записать в зацикленный GIF или MP4 с голосом и системным звуком.
 
@@ -40,16 +40,23 @@
 | Микрофон и системный звук в MP4 | Да | Да | — |
 | Пипетка с копированием HEX | Да | — | — |
 
+## Liveshot в действии
+
+**Выделение области, разметка и сохранение PNG** · Windows, macOS и Linux
+
+![Liveshot выделяет область на доске проекта, подчёркивает строку пером и подтверждает сохранение PNG](docs/capture-ui/demo-screenshot.gif)
+
+**Запись области в GIF** · Windows и macOS
+
+![Liveshot переключает выделение в режим GIF, записывает изменения на доске и показывает анимацию в карточке результата](docs/capture-ui/demo-gif-recording.gif)
+
+**Запись и открытие MP4** · Windows и macOS
+
+![Liveshot записывает область с подсветкой курсора, останавливает запись и открывает сохранённый MP4](docs/capture-ui/demo-video-recording.gif)
+
 ## Сборка из исходников
 
-Установите [Rust](https://rustup.rs/) с Cargo и rust-docs, инструменты сборки вашей ОС и Python 3.11+ для упаковки. [Зависимости и команды проверки](docs/releasing.md#build-a-local-package) описаны на английском.
-
-```sh
-cargo build --release --locked
-python3 scripts/package.py
-```
-
-На Windows замените `python3` на `python`. Готовый архив появится в `dist`.
+В [руководстве разработчика](docs/development.ru.md) описано, как клонировать репозиторий, установить инструменты, запустить Liveshot из исходников и собрать пакеты для одной платформы или для всех из WSL.
 
 ## Участие в проекте
 
