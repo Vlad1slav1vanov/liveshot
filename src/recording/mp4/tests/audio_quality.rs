@@ -90,8 +90,9 @@ fn continuous_tone_reaches_aac_at_a_constant_level_in_each_source_mode() -> Resu
             },
         )?
         .context("Missing decoded tone")?;
+        let tone = pcm.get(4800..475_200).context("Incomplete decoded tone")?;
         for channel in 0..2 {
-            let stats = tone_stats(pcm[4800..475_200].iter().map(|s| f64::from(s[channel])));
+            let stats = tone_stats(tone.iter().map(|s| f64::from(s[channel])));
             eprintln!(
                 "case {case} channel {channel}: {:.2} .. {:.2} dB",
                 stats.lowest_db, stats.highest_db
@@ -138,7 +139,7 @@ fn decoded_source_levels_are_independent() -> Result<()> {
                     let data = (frame * 1600..(frame + 1) * 1600)
                         .map(|pos| {
                             let value = (pos as f64 * freq * TAU / RATE as f64).sin() as f32 * 0.3;
-                            [value; 2]
+                            [value, value * 0.5]
                         })
                         .collect();
                     mixer.push(mic, Packet::new(time, RATE as u32, data));
@@ -146,28 +147,47 @@ fn decoded_source_levels_are_independent() -> Result<()> {
             },
         )?;
         if let Some(pcm) = pcm {
+            let steady = pcm.get(4800..43_200).context("Incomplete decoded tones")?;
             tone_levels.push([500., 1000.].map(|freq| {
-                let (x, y) =
-                    pcm[4800..43_200]
+                [0, 1].map(|channel| {
+                    let (x, y) = steady
                         .iter()
                         .enumerate()
-                        .fold((0., 0.), |(x, y), (i, sample)| {
+                        .fold((0., 0.), |(x, y), (i, frame)| {
                             let (sin, cos) = (TAU * i as f64 * freq / RATE as f64).sin_cos();
-                            (
-                                x + f64::from(sample[0]) * sin,
-                                y + f64::from(sample[0]) * cos,
-                            )
+                            let sample = f64::from(frame[channel]);
+                            (x + sample * sin, y + sample * cos)
                         });
-                20. * x.hypot(y).log10()
+                    20. * x.hypot(y).log10()
+                })
             }));
         }
     }
-    let level = |case: usize, tone: usize| tone_levels[case][tone];
-    for (comparison, reference, changed) in [(1, 0, 0), (2, 0, 1), (4, 3, 0), (6, 5, 1)] {
-        ensure!((level(comparison, changed) - level(reference, changed) + 6.).abs() <= 1.);
+    for (comparison, reference, changed, other_enabled) in [
+        (1, 0, 0, true),
+        (2, 0, 1, true),
+        (4, 3, 0, false),
+        (6, 5, 1, false),
+    ] {
+        let levels = tone_levels[comparison];
+        let [left, right] = levels[changed];
+        ensure!(
+            (left - right - 6.).abs() <= 1.,
+            "Case {comparison}: unexpected stereo balance"
+        );
+        for channel in 0..2 {
+            let changes =
+                [0, 1].map(|tone| levels[tone][channel] - tone_levels[reference][tone][channel]);
+            eprintln!(
+                "case {comparison} channel {channel}: mic {:+.2} dB, system {:+.2} dB",
+                changes[0], changes[1]
+            );
+            ensure!((changes[changed] + 6.).abs() <= 1.);
+            if other_enabled {
+                ensure!(changes[1 - changed].abs() <= 1.);
+            }
+        }
     }
-    ensure!((level(1, 1) - level(0, 1)).abs() <= 1.);
-    ensure!((level(2, 0) - level(0, 0)).abs() <= 1.);
     Ok(())
 }
 

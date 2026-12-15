@@ -4,6 +4,20 @@
 
 15 декабря 2026 года команда `scripts/build-all.sh Vlad1slav1vanov/liveshot main` запустила [Check Liveshot № 49598703445](https://github.com/Vlad1slav1vanov/liveshot/actions/runs/49598703445) для опубликованной ревизии `15988c8a2776303a4672318625bb8d6749a6db70`. Все шесть нативных заданий завершились успешно. `release-preview` того же запуска сохранён в `dist/release-preview/49598703445/`. Проверены коммит, манифест и все девять файлов из `assets/SHA256SUMS.txt`. Сборка подтверждает получение комплекта из WSL для отправленной ветки.
 
+## Пакеты и мастер Windows, 15 декабря 2026 г.
+
+Для ревизии `96f61c1` нативные задания [Check Liveshot № 49605630399](https://github.com/Vlad1slav1vanov/liveshot/actions/runs/49605630399) собрали и проверили `liveshot-0.1.0-windows-x64-portable.zip`, `liveshot-0.1.0-windows-x64-installer.exe` и `liveshot-0.1.0-windows-arm64.zip`. Для x64 проверка пакетов включает тихую установку, запуск `--help` установленного EXE и удаление. Платформенная команда PowerShell использует тот же упаковщик. В тесте `test_native_build_uses_the_package_matrix` отсутствие Inno Setup для x64 даёт сообщение про `ISCC.exe` до начала сборки, а ARM64 обходится без Inno Setup.
+
+Владелец проекта подтвердил прохождение графической приёмки Windows x64 под обычной учётной записью. Сценарий включает чистую установку, повторный вход, обновление, переход с ZIP, конфликт ярлыка, переключение автозапуска в Liveshot и Windows и удаление с проверкой профиля и снимков. Подтверждение получено без отдельного протокола с версией Windows и хешем установщика. Отдельно подтверждён первый запуск из исходников через `cargo run --locked -- settings` в чистой системе. [Инструкция приёмки](releasing.md#desktop-acceptance) · [Руководство разработчика](development.ru.md#клонируйте-и-запустите)
+
+## Linux и macOS, 15 декабря 2026 г.
+
+Нативные задания того же [прогона Check Liveshot](https://github.com/Vlad1slav1vanov/liveshot/actions/runs/49605630399) проверили оба архива Linux в Debian 12, включая архитектуру и запуск распакованного `bin/liveshot --help`. У обоих исполняемых файлов максимальная требуемая версия glibc — 2.35. На Apple Silicon и Intel прошла проверка ZIP с `Liveshot.app` и установочного PKG, включая сверку исполняемых файлов в паре.
+
+Команда `./scripts/build-linux.sh` на Debian 12 ARM64 собрала `liveshot-0.1.0-linux-arm64.tar.gz`. Команда `./scripts/build-macos.sh` на macOS 26.6.2 собрала ZIP и PKG для arm64 и, под Rosetta, для x64. Каждый набор прошёл `scripts/verify_package.py`.
+
+В отдельном базовом контейнере Debian 12 ARM64 без сети распакованный `bin/liveshot --help` завершился успешно. В чистом сборочном контейнере добавлены библиотеки X11 и XKB, указанные в руководствах. После этого команда `cargo run --locked -- settings` из клонированной ревизии открыла окно «Liveshot · Настройки» в X11-сеансе с D-Bus. [Руководство разработчика](development.ru.md#debian-12-или-ubuntu)
+
 ## Репетиция перед первым выпуском
 
 12 декабря 2026 года [GitHub Actions](https://github.com/Vlad1slav1vanov/liveshot/actions/runs/49020084777) подготовил пять архивов для [PR № 1](https://github.com/Vlad1slav1vanov/liveshot/pull/1). До и после прогона списки тегов и выпусков GitHub были пусты. Публикация не выполнялась.

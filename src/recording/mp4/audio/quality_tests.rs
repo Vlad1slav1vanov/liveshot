@@ -148,15 +148,15 @@ fn cleanup_is_continuous_across_batches_and_leaves_music_unfiltered() {
     }));
 }
 
-#[cfg(windows)]
 #[test]
-#[ignore = "uses the locally installed Windows speech synthesizer"]
+#[ignore = "uses the locally installed speech synthesizer"]
 fn cleanup_on_control_speech_with_breath_and_background() -> anyhow::Result<()> {
     use anyhow::ensure;
     use std::{fs, process::Command};
 
     let dir = tempfile::tempdir()?;
     let speech = dir.path().join("speech.wav");
+    #[cfg(windows)]
     let status = Command::new("powershell.exe")
         .args([
             "-NoProfile",
@@ -174,7 +174,13 @@ $synth.Dispose()
         ])
         .env("LIVESHOT_SPEECH_FIXTURE", &speech)
         .status()?;
-    ensure!(status.success(), "Windows speech fixture failed");
+    #[cfg(target_os = "macos")]
+    let status = Command::new("/usr/bin/say")
+        .args(["--data-format=LEI16@48000", "-o"])
+        .arg(&speech)
+        .arg("Fifty soft voices spoke. Please keep the last consonant.")
+        .status()?;
+    ensure!(status.success(), "Speech synthesis failed");
     let bytes = fs::read(speech)?;
     let mut position = 12;
     let data = loop {
@@ -189,6 +195,11 @@ $synth.Dispose()
         }
         position += 8 + size + size % 2;
     };
+    let (speech_samples, remainder) = data.as_chunks::<2>();
+    ensure!(
+        !speech_samples.is_empty() && remainder.is_empty(),
+        "Invalid speech PCM"
+    );
 
     let rate = RATE as usize;
     let mut input: Vec<_> = (0..rate * 2)
@@ -201,7 +212,7 @@ $synth.Dispose()
                 }
         })
         .collect();
-    input.extend(data.as_chunks::<2>().0.iter().enumerate().map(|(i, &s)| {
+    input.extend(speech_samples.iter().enumerate().map(|(i, &s)| {
         f32::from(i16::from_le_bytes(s)) / 32768. * 0.4 + input_tone(i, 460., 0.0015)
     }));
     let clean = cleanup_clip(&input, true, 480);
@@ -221,31 +232,46 @@ $synth.Dispose()
         };
         10. * (power(&clean) / power(&raw)).log10()
     };
-    let breath = db(4800, 40_000, false);
+    let breath_power = |clip: &[[i16; 2]]| {
+        [48., 57.]
+            .into_iter()
+            .map(|freq| {
+                let (x, y) =
+                    clip[4800..43_200]
+                        .iter()
+                        .enumerate()
+                        .fold((0., 0.), |(x, y), (i, frame)| {
+                            let (sin, cos) = (TAU * i as f64 * freq / RATE as f64).sin_cos();
+                            let sample = f64::from(i32::from(frame[0]) + i32::from(frame[1]));
+                            (x + sample * sin, y + sample * cos)
+                        });
+                x * x + y * y
+            })
+            .sum::<f64>()
+    };
+    let breath = 10. * (breath_power(&clean) / breath_power(&raw)).log10();
     let pause = db(62_400, 81_600, false);
     let speech = db(2 * rate, input.len(), true);
-    eprintln!(
-        "Windows speech fixture: breath {breath:.2} dB, pause {pause:.2} dB, speech {speech:.2} dB"
-    );
+    eprintln!("Speech fixture: breath {breath:.2} dB, pause {pause:.2} dB, speech {speech:.2} dB");
     ensure!(breath <= -6. && pause <= -6. && speech.abs() <= 3.);
 
     if let Some(dir) = std::env::var_os("LIVESHOT_AUDIO_AUDITION") {
         // Write just the synthetic mic signal, without the test music channel.
         let mut wav = Vec::new();
-        let byte_count = (input.len().div_ceil(3) * 2) as u32;
+        let byte_count = (input.len() * 2) as u32;
         wav.extend(b"RIFF");
         wav.extend((36 + byte_count).to_le_bytes());
         wav.extend(b"WAVEfmt ");
         wav.extend(16u32.to_le_bytes());
         wav.extend([1, 0, 1, 0]);
-        wav.extend(16_000u32.to_le_bytes());
-        wav.extend(32_000u32.to_le_bytes());
+        wav.extend((RATE as u32).to_le_bytes());
+        wav.extend((RATE as u32 * 2).to_le_bytes());
         wav.extend([2, 0, 16, 0]);
         wav.extend(b"data");
         wav.extend(byte_count.to_le_bytes());
         for (name, pcm) in [("raw.wav", raw), ("clean.wav", clean)] {
             let mut file = wav.clone();
-            for frame in pcm.iter().step_by(3) {
+            for frame in pcm {
                 let microphone =
                     (i32::from(frame[0]) + i32::from(frame[1])).clamp(-32767, 32767) as i16;
                 file.extend(microphone.to_le_bytes());

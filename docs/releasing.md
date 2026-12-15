@@ -4,7 +4,14 @@
 
 Use a Git checkout, Rust 1.100.0 with Cargo, rust-docs, Clippy and rustfmt, Python 3.11+ and the native build tools. Use the MSVC C++ build tools and Windows SDK on Windows or Xcode command line tools on macOS. On Debian 12 install `build-essential ca-certificates git pkg-config python3 binutils fontconfig fonts-dejavu-core libxkbcommon-dev libx11-dev libwayland-dev`. Run from the repository root. On Windows use `python` for `python3`.
 
-Use [the build command for your platform](development.md#checks-and-local-builds) to package the current native target. Each command prints its packages under `dist/native-*/packages/`.
+Use the command for your platform to package the target shown by `rustc -vV`. Each command prints its packages under `dist/native-*/packages/`. See the [developer guide](development.md#checks-and-local-builds) for tool installation and first launch.
+
+| Platform | Command | Packages |
+|---|---|---|
+| Windows x64 | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Portable ZIP and setup EXE |
+| Windows ARM64 | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Portable ZIP |
+| Debian 12 x64 or ARM64 | `./scripts/build-linux.sh` | tar.gz |
+| macOS Intel or Apple Silicon | `./scripts/build-macos.sh` | ZIP with `Liveshot.app` and setup PKG |
 
 ```sh
 cargo fmt --all -- --check
@@ -19,7 +26,7 @@ On Windows, if the startup shortcut test reports a different saved path, check `
 
 Local packages keep their full Rust triple in `dist`. To cross-build an existing GNU configuration, supply a suitable linker and Rust target, then run `python3 scripts/package.py --target x86_64-pc-windows-gnu`. A Mac is needed to package and sign a Mac app.
 
-For the Windows x64 wizard, install [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4). Put `ISCC.exe` on `PATH` or set `ISCC` to the full compiler path. Run `python scripts/package.py --with-installer` on Windows x64. On a Mac, run `python3 scripts/package.py --with-installer` to build the ZIP and `.pkg` for that Mac. Local Mac output uses ad hoc application signing. The public signed build follows the tagged release workflow.
+For the Windows x64 wizard, install [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4). Put `ISCC.exe` on `PATH` or set `ISCC` to the full compiler path. Local Mac output uses ad hoc application signing. The public signed build follows the tagged release workflow.
 
 ## Verify the native release package
 

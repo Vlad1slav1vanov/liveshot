@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+import build_native
 import macos_package
 import package
 import verify_package as verifier
@@ -35,6 +36,33 @@ class TargetTests(unittest.TestCase):
             ])
         with self.assertRaisesRegex(ValueError, "installer"):
             arm.filename("1.0.0", INSTALLER)
+
+    def test_native_build_uses_the_package_matrix(self):
+        for triple, target in TARGETS.items():
+            system = {"windows": "Windows", "linux": "Linux", "macos": "Darwin"}[target.system]
+            with (
+                self.subTest(target=triple),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(build_native, "ROOT", Path(tmp)),
+                patch.object(build_native.platform, "system", return_value=system),
+                patch.object(build_native.subprocess, "check_output", return_value=f"host: {triple}\n"),
+                patch.object(build_native.shutil, "which", return_value=None) as compiler,
+                patch.object(build_native.subprocess, "run") as package_command,
+            ):
+                if target.installer_suffix == ".exe":
+                    with self.assertRaisesRegex(ValueError, "Install Inno Setup .*ISCC.exe"):
+                        build_native.build(target.system)
+                    package_command.assert_not_called()
+                    self.assertFalse((Path(tmp) / "dist").exists())
+                    compiler.return_value = r"C:\Inno Setup 6\ISCC.exe"
+
+                build_native.build(target.system)
+                command = package_command.call_args.args[0]
+                self.assertEqual(Path(command[1]), Path(tmp) / "scripts/package.py")
+                self.assertEqual("--with-installer" in command, INSTALLER in target.kinds)
+                stage = Path(command[command.index("--stage") + 1])
+                self.assertEqual(stage.name, "packages")
+                self.assertTrue(stage.parent.name.startswith(f"native-{triple}-"))
 
 
 class PackageTests(unittest.TestCase):

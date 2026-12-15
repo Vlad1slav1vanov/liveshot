@@ -29,7 +29,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh
 . "$HOME/.cargo/env"
 ```
 
-Для запуска интерфейса нужны графический сеанс X11 или Wayland и D-Bus. В Wayland установите `xdg-desktop-portal` с реализацией для своего рабочего окружения. Для захвата через ScreenCast могут требоваться PipeWire и плагины GStreamer. [Возможности и пакеты Linux](usage.ru.md#снимки-в-linux)
+Для запуска интерфейса нужны графический сеанс X11 или Wayland и D-Bus. В минимальной системе с X11 перед запуском Liveshot выполните `sudo apt install libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0`. В Wayland установите `xdg-desktop-portal` с реализацией для своего рабочего окружения. Для захвата через ScreenCast могут требоваться PipeWire и плагины GStreamer. [Возможности и пакеты Linux](usage.ru.md#снимки-в-linux)
 
 ### macOS
 

@@ -29,7 +29,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh
 . "$HOME/.cargo/env"
 ```
 
-The interface needs a graphical X11 or Wayland session and D-Bus. On Wayland, install `xdg-desktop-portal` and the backend for your desktop. Capturing through ScreenCast can require PipeWire and GStreamer plugins. [Linux capabilities and runtime packages](usage.md#screenshots-on-linux)
+The interface needs a graphical X11 or Wayland session and D-Bus. On a minimal X11 setup, run `sudo apt install libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0` before starting Liveshot. On Wayland, install `xdg-desktop-portal` and the backend for your desktop. Capturing through ScreenCast can require PipeWire and GStreamer plugins. [Linux capabilities and runtime packages](usage.md#screenshots-on-linux)
 
 ### macOS
 
