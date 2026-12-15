@@ -56,10 +56,6 @@ class DocumentationTests(unittest.TestCase):
                 self.assertIn(command, development.replace("\\", "/"))
             self.assertNotIn("/releases/latest", text)
             self.assertNotIn("/releases/download/", text)
-            for gif in ("demo-screenshot.gif", "demo-gif-recording.gif", "demo-video-recording.gif"):
-                media = f"docs/capture-ui/{gif}"
-                self.assertRegex(text, rf"!\[[^\]\n]+\]\({re.escape(media)}\)")
-                self.assertEqual((ROOT / media).read_bytes()[:6], b"GIF89a")
         for path in (ROOT / "docs").glob("*.md"):
             check_links(path, path.read_text(encoding="utf-8"))
 

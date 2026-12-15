@@ -1,5 +1,29 @@
 # Liveshot
 
+## 0.2.0
+
+### English
+
+- Added a Windows x64 setup wizard with optional desktop shortcut, sign-in startup and launch after setup. Added a native Windows 11 ARM64 portable ZIP and macOS installers for Apple Silicon and Intel.
+- Improved MP4 audio on Windows and macOS. Liveshot handles capture timing fluctuations and video stalls, adds optional microphone cleanup, and lets you set microphone and system audio levels independently for the next recording.
+- Added a configurable shortcut for recording a screen region in MP4 and a cursor highlight switch on the floating recording panel. Hold Shift with the pen to draw a straight line. The first manual PNG save now opens in the configured folder when it is available.
+- Added platform-specific build commands, a command to collect the full preview bundle from WSL, and developer guides in English and Russian.
+
+For this preview, the macOS ZIP contains an app with an ad hoc signature and the PKG ships unsigned. Both macOS packages ship without Apple notarization. macOS may warn or block installation or launch.
+
+Automated checks cover package architecture and startup on Windows x64 and ARM64, macOS Apple Silicon and Intel, and Linux x64 and ARM64. Synthetic MP4 tests cover audio continuity and sync. Listening checks and comparison with live macOS recordings are still pending.
+
+### Русский
+
+- Добавили установщик Windows x64 с опциями ярлыка на рабочем столе, автозапуска при входе и запуска после установки. Для Windows 11 ARM64 появился нативный портативный ZIP, для macOS — установщики Apple Silicon и Intel.
+- Улучшили звук в MP4 на Windows и macOS. Liveshot учитывает колебания меток захвата и задержки видеокодирования. Для следующей записи можно включить очистку микрофона и отдельно настроить громкость микрофона и системного звука.
+- Добавили настраиваемое сочетание для записи области в MP4 и переключатель подсветки курсора на плавающей панели записи. Удерживайте Shift при рисовании пером, чтобы провести прямой отрезок. При первом ручном сохранении PNG диалог открывается в папке из настроек, если она доступна.
+- Добавили команды сборки для каждой ОС, получение полного проверочного комплекта из WSL и руководства разработчика на русском и английском.
+
+В этой предварительной версии приложение macOS в ZIP подписано локальной подписью ad hoc, а PKG поставляется без подписи издателя. Оба пакета macOS выпущены без нотарификации Apple. Система может предупредить или заблокировать установку либо запуск.
+
+Автоматические проверки охватывают архитектуру пакетов и запуск на Windows x64 и ARM64, macOS Apple Silicon и Intel и Linux x64 и ARM64. Синтетические тесты MP4 проверяют непрерывность и синхронизацию звука. Прослушивание и сравнение с живыми записями на macOS остаются открытыми.
+
 ## 0.1.0
 
 ### English
