@@ -33,7 +33,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh
 
 ### macOS
 
-В Terminal выполните `xcode-select --install`, установите [Rust](https://rustup.rs/) и [Python 3.11 или новее](https://www.python.org/downloads/macos/). Для проверки захвата разрешите запись экрана и микрофона в системных настройках. [Первый запуск на macOS](usage.ru.md#перед-запуском)
+В Terminal выполните `xcode-select --install`, установите [Rust](https://rustup.rs/) и [Python 3.11 или новее](https://www.python.org/downloads/macos/). Перед упаковкой убедитесь, что `python3 --version` показывает версию не ниже 3.11. Для проверки захвата разрешите запись экрана и микрофона в системных настройках. [Первый запуск на macOS](usage.ru.md#первый-запуск-на-macos)
 
 ## Клонируйте и запустите
 
@@ -71,9 +71,11 @@ cargo build --release --locked
 | Windows x64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Portable ZIP и EXE-установщик |
 | Windows 11 ARM64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Нативный ZIP с EXE |
 | Linux x64 или ARM64, Bash | `./scripts/build-linux.sh` | tar.gz |
-| macOS Intel или Apple Silicon, Terminal | `./scripts/build-macos.sh` | ZIP с `Liveshot.app` и установочный PKG |
+| macOS Intel или Apple Silicon, Terminal | `./scripts/build-macos.sh` | Portable ZIP и DMG с одним и тем же `Liveshot.app` |
 
-Каждая команда собирает цель из строки `host` в выводе `rustc -vV` и выводит пути к файлам в `dist/native-*/packages/`. Для проверки совместимости Linux-пакета используйте Debian 12. Пакеты macOS для распространения подписываются и нотарифицируются по отдельной инструкции. [Проверка и выпуск пакетов](releasing.md)
+Каждая команда собирает цель из строки `host` в выводе `rustc -vV` и выводит пути к файлам в `dist/native-*/packages/`. Для проверки совместимости Linux-пакета используйте Debian 12.
+
+На Mac скрипт подписывает приложение локально (ad hoc) и создаёт образ диска штатной утилитой `hdiutil`. Оба пакета можно собрать и распространять без аккаунта разработчика Apple. При первом запуске возможно предупреждение Gatekeeper. См. [проверку пакетов](releasing.md#verify-the-native-release-package) и [режимы выпуска](releasing.md#choose-the-macos-release-mode).
 
 Из WSL Windows-команду можно запустить через `powershell.exe`. Откройте Windows-копию репозитория в PowerShell и выполните команду из таблицы. Для Linux-сборки из WSL держите рабочую копию в файловой системе Linux. [Совместная работа Windows и WSL](https://learn.microsoft.com/en-us/windows/dev-environment/wsl-interop)
 
@@ -85,4 +87,4 @@ cargo build --release --locked
 ./scripts/build-all.sh Vlad1slav1vanov/liveshot main
 ```
 
-Скрипт покажет SHA и ссылку на прогон. Когда сборка завершится, в `dist/release-preview/<ID>/assets/` появятся девять пакетов и `SHA256SUMS.txt`. Сборка использует отправленный коммит выбранной ветки. Пакеты macOS в этом комплекте предназначены для проверки. [Подготовка публичного релиза](releasing.md#prepare-a-draft)
+Скрипт покажет SHA выбранного коммита на GitHub и ссылку на прогон. После успешной проверки в `dist/release-preview/<ID>/assets/` появятся девять пакетов (шесть портативных архивов, один EXE-установщик Windows и два DMG для Mac) и `SHA256SUMS.txt`. Если ветка ещё выпускает PKG, отсутствует DMG или не совпала контрольная сумма, скрипт сообщит об ошибке и сохранит предыдущие загрузки. Проверка не создаёт тегов и релизов. [Подготовка публичного релиза](releasing.md#prepare-a-draft)

@@ -1,88 +1,89 @@
-"""Build and inspect the macOS Installer product for a staged app bundle."""
+"""Build and inspect a Liveshot disk image on macOS."""
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import tempfile
-from xml.etree import ElementTree
 
-from targets import APP_ID
+from targets import APP_ID, ROOT
 
 APP_NAME = "Liveshot.app"
-INSTALL_LOCATION = "/Applications"
 MINIMUM_OS = "14.0"
-PACKAGE_ID = APP_ID + ".installer"
-COMPONENT_NAME = "LiveshotComponent.pkg"
 ARCHITECTURES = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}
+README = ROOT / "packaging/macos-README.txt"
 
 
-def build_installer(stage, destination, triple, number, *, identity=None, keychain=None):
+def build_dmg(stage, destination):
     with tempfile.TemporaryDirectory() as tmp:
-        build = Path(tmp)
-        component_plist = build / "component.plist"
-        component_plist.write_bytes(plistlib.dumps([{
-            "RootRelativeBundlePath": APP_NAME,
-            "BundleIsRelocatable": False,
-            "BundleHasStrictIdentifier": True,
-            "BundleIsVersionChecked": True,
-            "BundleOverwriteAction": "upgrade",
-        }]))
-        component = build / COMPONENT_NAME
-        subprocess.run(["pkgbuild", "--root", stage, "--component-plist", component_plist,
-                        "--identifier", PACKAGE_ID, "--install-location", INSTALL_LOCATION,
-                        "--version", number, component], check=True)
-
-        requirements = build / "requirements.plist"
-        requirements.write_bytes(plistlib.dumps({"os": [MINIMUM_OS], "arch": [ARCHITECTURES[triple]]}))
-        distribution = build / "Distribution"
-        subprocess.run(["productbuild", "--synthesize", "--product", requirements,
-                        "--package", component, distribution], check=True)
-        xml = ElementTree.parse(distribution)
-        root = xml.getroot()
-        root.insert(0, ElementTree.Element("title"))
-        root[0].text = "Liveshot"
-        package = ElementTree.SubElement(root, "pkg-ref", {"id": PACKAGE_ID})
-        close = ElementTree.SubElement(package, "must-close")
-        ElementTree.SubElement(close, "app", {"id": APP_ID})
-        xml.write(distribution, encoding="UTF-8", xml_declaration=True)
-
-        command = ["productbuild", "--distribution", distribution, "--package-path", build]
-        if identity:
-            command.extend(["--sign", identity, "--timestamp"])
-        if keychain:
-            command.extend(["--keychain", keychain])
-        subprocess.run([*command, destination], check=True)
+        root = Path(tmp)
+        # Preserve bundle metadata, including a stapled ticket in Developer ID builds.
+        subprocess.run(["ditto", stage / APP_NAME, root / APP_NAME], check=True)
+        (root / "Applications").symlink_to("/Applications", target_is_directory=True)
+        shutil.copyfile(README, root / "README.txt")
+        subprocess.run(["hdiutil", "create", "-volname", "Liveshot", "-fs", "HFS+",
+                        "-srcfolder", root, "-format", "UDZO", "-ov", destination], check=True)
 
 
-def expand_installer(archive, directory, triple, number):
-    subprocess.run(["pkgutil", "--expand-full", archive, directory], check=True)
-    component = directory / COMPONENT_NAME
-    info = ElementTree.parse(component / "PackageInfo").getroot()
-    expected = {"identifier": PACKAGE_ID, "version": number, "install-location": INSTALL_LOCATION}
-    for field, value in expected.items():
-        if info.get(field) != value:
-            raise ValueError(f"{archive.name}: expected package {field} {value!r}, found {info.get(field)!r}")
-    distribution = ElementTree.parse(directory / "Distribution")
-    options = distribution.find("options")
-    minimum = distribution.find(".//allowed-os-versions/os-version")
-    if options is None or options.get("hostArchitectures") != ARCHITECTURES[triple]:
-        raise ValueError(f"{archive.name}: expected installer architecture {ARCHITECTURES[triple]}")
-    if minimum is None or minimum.get("min") != MINIMUM_OS:
-        raise ValueError(f"{archive.name}: expected minimum macOS {MINIMUM_OS}")
-    return component / "Payload"
+def copy_from_dmg(archive, directory):
+    info = plistlib.loads(subprocess.check_output(["hdiutil", "imageinfo", "-plist", archive]))
+    if info.get("Format") != "UDZO":
+        raise ValueError(f"{archive.name}: expected a read-only UDZO disk image")
+
+    # A private mount point avoids collisions with images the user already has open.
+    mount = directory.resolve() / "volume"
+    result = subprocess.check_output(["hdiutil", "attach", "-readonly", "-verify", "-nobrowse",
+                                      "-noautoopen", "-plist", "-mountpoint", mount, archive])
+    try:
+        entities = plistlib.loads(result)["system-entities"]
+        volumes = [Path(e["mount-point"]) for e in entities if "mount-point" in e]
+        if volumes != [mount]:
+            raise ValueError(f"{archive.name}: unexpected disk image mount points")
+        app = mount / APP_NAME
+        link = mount / "Applications"
+        instructions = mount / "README.txt"
+        if app.is_symlink() or not app.is_dir():
+            raise ValueError(f"{archive.name}: expected {APP_NAME} directory")
+        if not link.is_symlink() or link.readlink() != Path("/Applications"):
+            raise ValueError(f"{archive.name}: expected Applications link to /Applications")
+        if (instructions.is_symlink() or not instructions.is_file()
+                or instructions.read_bytes() != README.read_bytes()):
+            raise ValueError(f"{archive.name}: missing or modified README.txt")
+        subprocess.run(["ditto", app, directory / APP_NAME], check=True)
+    finally:
+        subprocess.run(["hdiutil", "detach", "-quiet", mount], check=True)
 
 
-def verify_notarization(app, installer=None):
-    signature = subprocess.check_output(["codesign", "--display", "--verbose=4", app],
-                                        stderr=subprocess.STDOUT, text=True)
-    if "Authority=Developer ID Application:" not in signature or "(runtime)" not in signature:
-        raise ValueError(f"{app}: expected a hardened Developer ID Application signature")
-    entitlements = subprocess.check_output(["codesign", "--display", "--entitlements", "-", app])
-    if plistlib.loads(entitlements).get("com.apple.security.device.audio-input") is not True:
-        raise ValueError(f"{app}: missing the audio input entitlement")
-    if installer is None:
-        subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+def signature_details(path):
+    result = subprocess.run(["codesign", "--display", "--verbose=4", path],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode and result.stdout.strip().endswith(": code object is not signed at all"):
+        return "unsigned", result.stdout
+    result.check_returncode()
+    lines = result.stdout.splitlines()
+    if "Signature=adhoc" in lines:
+        return "ad-hoc", result.stdout
+    if any(line.startswith("Authority=Developer ID Application:") for line in lines):
+        subprocess.run(["codesign", "--verify", "--strict", "-R=anchor apple generic", path], check=True)
+        return "developer-id-application", result.stdout
+    raise ValueError(f"{path}: unrecognized signing identity")
+
+
+def verify_signing(app, image, *, notarized):
+    app_signing, details = signature_details(app)
+    container = "not-applicable" if image is None else signature_details(image)[0]
+    if notarized:
+        if app_signing != "developer-id-application" or "(runtime)" not in details:
+            raise ValueError(f"{app}: expected a hardened Developer ID Application signature")
+        if image is not None and container != "developer-id-application":
+            raise ValueError(f"{image}: expected Developer ID Application signature")
+        entitlements = subprocess.check_output(["codesign", "--display", "--entitlements", "-", app])
+        if plistlib.loads(entitlements).get("com.apple.security.device.audio-input") is not True:
+            raise ValueError(f"{app}: missing the audio input entitlement")
+        subprocess.run(["xcrun", "stapler", "validate", image or app], check=True)
     else:
-        signature = subprocess.check_output(["pkgutil", "--check-signature", installer], text=True)
-        if "Developer ID Installer:" not in signature:
-            raise ValueError(f"{installer}: expected a trusted Developer ID Installer signature")
-        subprocess.run(["xcrun", "stapler", "validate", installer], check=True)
+        if app_signing != "ad-hoc":
+            raise ValueError(f"{app}: expected an ad hoc signature")
+        if image is not None and container != "unsigned":
+            raise ValueError(f"{image}: expected an unsigned image")
+    return {"signing": "developer-id-notarized" if notarized else "ad-hoc",
+            "app_signing": app_signing, "container_signing": container, "notarized": notarized}

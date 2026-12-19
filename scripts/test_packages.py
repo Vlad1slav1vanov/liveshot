@@ -1,5 +1,8 @@
+import os
 from pathlib import Path
+import plistlib
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -29,8 +32,8 @@ class TargetTests(unittest.TestCase):
                 f"liveshot-{version}-{suffix}" for suffix in (
                     "windows-x64-portable.zip", "windows-x64-installer.exe",
                     "windows-arm64.zip",
-                    "macos-arm64-portable.zip", "macos-arm64-installer.pkg",
-                    "macos-x64-portable.zip", "macos-x64-installer.pkg",
+                    "macos-arm64-portable.zip", "macos-arm64-installer.dmg",
+                    "macos-x64-portable.zip", "macos-x64-installer.dmg",
                     "linux-x64.tar.gz", "linux-arm64.tar.gz",
                 )
             ])
@@ -63,6 +66,56 @@ class TargetTests(unittest.TestCase):
                 stage = Path(command[command.index("--stage") + 1])
                 self.assertEqual(stage.name, "packages")
                 self.assertTrue(stage.parent.name.startswith(f"native-{triple}-"))
+
+
+class MacSigningTests(unittest.TestCase):
+    app = Path("Liveshot.app")
+    image = Path("Liveshot.dmg")
+    ad_hoc = subprocess.CompletedProcess("codesign", 0, "Signature=adhoc\n")
+    unsigned = subprocess.CompletedProcess("codesign", 1, "Liveshot.dmg: code object is not signed at all\n")
+    trusted = subprocess.CompletedProcess("codesign", 0, "Authority=Developer ID Application: Example\n")
+    hardened = subprocess.CompletedProcess("codesign", 0, trusted.stdout + "flags=0x10000(runtime)\n")
+
+    @patch("subprocess.run")
+    def test_local_app_and_image_are_reported_separately(self, run):
+        run.side_effect = [self.ad_hoc, self.ad_hoc, self.unsigned]
+        for image, expected in ((None, "not-applicable"), (self.image, "unsigned")):
+            report = macos_package.verify_signing(self.app, image, notarized=False)
+            self.assertEqual(report, {"signing": "ad-hoc", "app_signing": "ad-hoc",
+                                      "container_signing": expected, "notarized": False})
+        self.assertEqual([call.args[0][-1] for call in run.call_args_list], [self.app, self.app, self.image])
+
+    def test_unexpected_signatures_and_tool_errors_are_not_unsigned_images(self):
+        failed = subprocess.CompletedProcess("codesign", 1, "internal error")
+        for results, error in (([self.ad_hoc, self.ad_hoc], ValueError),
+                               ([self.unsigned, self.unsigned], ValueError),
+                               ([self.ad_hoc, failed], subprocess.CalledProcessError)):
+            with patch("subprocess.run", side_effect=results), self.assertRaises(error):
+                macos_package.verify_signing(self.app, self.image, notarized=False)
+
+    @patch("subprocess.check_output", return_value=plistlib.dumps({"com.apple.security.device.audio-input": True}))
+    def test_apple_ticket_on_zip_app_or_image(self, read):
+        for image in (None, self.image):
+            results = [self.hardened, None]
+            if image:
+                results.extend([self.trusted, None])
+            with patch("subprocess.run", side_effect=[*results, None]) as run:
+                report = macos_package.verify_signing(self.app, image, notarized=True)
+                self.assertEqual(report["signing"], "developer-id-notarized")
+                self.assertEqual(report["container_signing"], "developer-id-application" if image else "not-applicable")
+                self.assertIs(report["notarized"], True)
+                run.assert_called_with(["xcrun", "stapler", "validate", image or self.app], check=True)
+            with (patch("subprocess.run", side_effect=[*results, subprocess.CalledProcessError(1, "stapler")]),
+                  self.assertRaises(subprocess.CalledProcessError)):
+                macos_package.verify_signing(self.app, image, notarized=True)
+
+    @patch("subprocess.check_output", return_value=plistlib.dumps({}))
+    def test_developer_id_requires_hardened_app_audio_entitlement_and_signed_image(self, read):
+        for results, message in (([self.trusted, None, self.trusted, None], "hardened"),
+                                 ([self.hardened, None, self.unsigned], "Developer ID Application"),
+                                 ([self.hardened, None, self.trusted, None], "audio input")):
+            with patch("subprocess.run", side_effect=results), self.assertRaisesRegex(ValueError, message):
+                macos_package.verify_signing(self.app, self.image, notarized=True)
 
 
 class PackageTests(unittest.TestCase):
@@ -100,6 +153,43 @@ class PackageTests(unittest.TestCase):
                         for name, src in self.files.items():
                             self.assertEqual(z.read(prefix + name), src.read_bytes())
 
+    @unittest.skipIf(os.name == "nt", "Creating a symlink can require administrator rights on Windows")
+    def test_mac_formats_share_one_signed_app(self):
+        commands = []
+
+        def fake_mac(command, check):
+            commands.append(command[0])
+            if command[0] == "codesign":
+                self.assertEqual(command[1:4], ["--force", "--sign", "-"])
+                (command[-1] / "signed").write_bytes(b"signature")
+            elif command[0] == "ditto" and "-k" in command:
+                shutil.make_archive(command[-1][:-4], "zip", Path(command[-2]).parent)
+            elif command[0] == "ditto":
+                shutil.copytree(*command[1:])
+            else:
+                self.assertEqual(command[:2], ["hdiutil", "create"])
+                self.assertEqual(command[command.index("-format") + 1], "UDZO")
+                root = command[command.index("-srcfolder") + 1]
+                self.assertEqual({p.name for p in root.iterdir()}, {"Applications", "Liveshot.app", "README.txt"})
+                self.assertEqual(os.readlink(root / "Applications"), "/Applications")
+                self.assertEqual((root / "README.txt").read_bytes(), macos_package.README.read_bytes())
+                self.assertEqual((root / "Liveshot.app/signed").read_bytes(), b"signature")
+                command[-1].write_bytes(b"disk image")
+
+        with patch("package.materials", return_value=self.files), patch("package.subprocess.run", fake_mac):
+            pair = package.pack(self.exe, self.root, "aarch64-apple-darwin", "1.2.3", with_installer=True)
+        self.assertEqual(commands, ["codesign", "ditto", "ditto", "hdiutil"])
+        self.assertEqual(pair[INSTALLER].suffix, ".dmg")
+        with zipfile.ZipFile(pair[PORTABLE]) as z:
+            self.assertTrue(all(name.startswith("Liveshot.app/") for name in z.namelist()))
+            self.assertEqual(z.read("Liveshot.app/signed"), b"signature")
+
+    def test_mac_build_fails_if_image_creation_fails(self):
+        with (patch("package.materials", return_value=self.files), patch("package.subprocess.run"),
+              patch("macos_package.build_dmg", side_effect=subprocess.CalledProcessError(1, "hdiutil")),
+              self.assertRaises(subprocess.CalledProcessError)):
+            package.pack(self.exe, self.root, "x86_64-apple-darwin", "1.2.3", with_installer=True)
+
     def test_isolated_staging(self):
         target = TARGETS["x86_64-pc-windows-msvc"]
         number = package.version()
@@ -129,6 +219,14 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(set(archives), {PORTABLE, INSTALLER})
         with zipfile.ZipFile(archives[PORTABLE]) as portable:
             self.assertEqual(portable.read("liveshot.exe"), self.exe.read_bytes())
+
+    def test_windows_installer_verification_uses_the_package_version(self):
+        target = TARGETS["x86_64-pc-windows-msvc"]
+        archive = self.root / target.filename("1.2.3", INSTALLER)
+        with patch("windows_package.installed_app") as install:
+            with verifier.payload(archive, self.root, target, "1.2.3", INSTALLER) as installed:
+                self.assertEqual(installed, install.return_value.__enter__.return_value)
+            install.assert_called_once_with(archive, self.root / "install", "1.2.3")
 
     def test_windows_signature_prefers_pwsh_and_preserves_verification(self):
         with patch("windows_package.shutil.which", return_value="pwsh.exe"), patch(
@@ -198,17 +296,98 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "THIRD_PARTY_NOTICES"):
             verifier.inspect(unpacked, target, "1.2.3")
 
-    def test_mac_installer_rejects_mismatched_architecture(self):
-        directory = self.root / "expanded"
-        component = directory / macos_package.COMPONENT_NAME
-        component.mkdir(parents=True)
-        (component / "PackageInfo").write_text(
-            f'<pkg-info identifier="{macos_package.PACKAGE_ID}" version="1.2.3" install-location="/Applications"/>',
-            encoding="utf-8",
-        )
-        (directory / "Distribution").write_text(
-            '<installer-gui-script><options hostArchitectures="arm64"/></installer-gui-script>', encoding="utf-8",
-        )
-        with patch("macos_package.subprocess.run"):
-            with self.assertRaisesRegex(ValueError, "expected installer architecture x86_64"):
-                macos_package.expand_installer(self.root / "bad.pkg", directory, "x86_64-apple-darwin", "1.2.3")
+    def test_mac_payload_checks_precede_launch(self):
+        target = TARGETS["aarch64-apple-darwin"]
+        self.exe.write_bytes(b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01")
+        package.prepare_stage(self.exe, self.root, target.triple, "1.2.3")
+        contents = self.root / "Liveshot.app/Contents"
+        info = contents / "Info.plist"
+        expected = plistlib.loads(info.read_bytes())
+        with (patch("verify_package.materials", return_value=self.files),
+              patch("subprocess.run") as run):
+            with self.assertRaisesRegex(ValueError, "Expected x86_64-apple-darwin, found aarch64"):
+                verifier.inspect(self.root, TARGETS["x86_64-apple-darwin"], "1.2.3")
+            for key in ("CFBundleIdentifier", "CFBundleVersion", "CFBundleShortVersionString",
+                        "LSMinimumSystemVersion", "NSMicrophoneUsageDescription", "NSScreenCaptureUsageDescription"):
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                    info.write_bytes(plistlib.dumps({**expected, key: ""}))
+                    verifier.inspect(self.root, target, "1.2.3")
+            info.write_bytes(plistlib.dumps(expected))
+            run.assert_not_called()
+            with patch("os.access", return_value=False), self.assertRaisesRegex(ValueError, "not executable"):
+                verifier.inspect(self.root, target, "1.2.3")
+            run.side_effect = subprocess.CalledProcessError(1, "codesign")
+            with self.assertRaises(subprocess.CalledProcessError):
+                verifier.inspect(self.root, target, "1.2.3")
+            self.assertEqual(run.call_args.args[0][:4], ["codesign", "--verify", "--deep", "--strict"])
+            (contents / "Resources/liveshot.icns").unlink()
+            with self.assertRaisesRegex(ValueError, "liveshot.icns"):
+                verifier.inspect(self.root, target, "1.2.3")
+
+    def test_mac_pair_verifies_signatures_before_help_and_rejects_mismatch(self):
+        target = TARGETS["aarch64-apple-darwin"]
+        for kind in target.kinds:
+            (self.root / target.filename("1.2.3", kind)).write_bytes(kind.encode())
+        other = self.root / "different"
+        other.write_bytes(b"different")
+        with (patch("verify_package.unpack"), patch("macos_package.copy_from_dmg"),
+              patch("verify_package.inspect", side_effect=[self.exe, self.exe, other]),
+              patch("platform.platform", return_value="macOS"),
+              patch("verify_package.output", return_value="test"),
+              patch("macos_package.verify_signing") as signing, patch("subprocess.run") as run):
+            signing.side_effect = [ValueError("unexpected signature"), {}, {}]
+            with self.assertRaisesRegex(ValueError, "unexpected signature"):
+                verifier.verify_set(self.root, target, "1.2.3", target.kinds)
+            run.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "different executables"):
+                verifier.verify_set(self.root, target, "1.2.3", target.kinds)
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                             [[self.exe, "--help"], [other, "--help"]])
+            self.assertFalse(list(self.root.glob("report-*.json")))
+
+    def test_invalid_image_fails_before_copy(self):
+        image = self.root / "bad.dmg"
+        info = plistlib.dumps({"Format": "UDZO"})
+        for result, error in [([plistlib.dumps({"Format": "UDRW"})], ValueError),
+                              ([info, subprocess.CalledProcessError(1, "attach")], subprocess.CalledProcessError)]:
+            with (self.subTest(error=error), patch("subprocess.check_output", side_effect=result),
+                  patch("subprocess.run") as run, self.assertRaises(error)):
+                macos_package.copy_from_dmg(image, self.root)
+            run.assert_not_called()
+
+    @unittest.skipIf(os.name == "nt", "Creating a symlink can require administrator rights on Windows")
+    def test_image_contents_and_detachment(self):
+        image = self.root / "test.dmg"
+        for issue in ("", "Applications", "Liveshot.app", "README.txt", "copy", "detach"):
+            with self.subTest(issue=issue), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp).resolve()
+                mount = directory / "volume"
+                mount.mkdir()
+                if issue == "Liveshot.app":
+                    (mount / "Liveshot.app").symlink_to(self.root)
+                else:
+                    (mount / "Liveshot.app").mkdir()
+                (mount / "Applications").symlink_to("/tmp" if issue == "Applications" else "/Applications")
+                if issue != "README.txt":
+                    shutil.copyfile(macos_package.README, mount / "README.txt")
+                responses = [plistlib.dumps({"Format": "UDZO"}),
+                             plistlib.dumps({"system-entities": [{}, {"mount-point": str(mount)}]})]
+                with (patch("subprocess.check_output", side_effect=responses) as read,
+                      patch("subprocess.run") as run):
+                    if issue in {"copy", "detach"}:
+                        run.side_effect = [subprocess.CalledProcessError(1, issue) if step == issue else None
+                                           for step in ("copy", "detach")]
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            macos_package.copy_from_dmg(image, directory)
+                    elif issue:
+                        with self.assertRaisesRegex(ValueError, "test.dmg.*" + issue):
+                            macos_package.copy_from_dmg(image, directory)
+                        self.assertEqual(run.call_count, 1)
+                    else:
+                        macos_package.copy_from_dmg(image, directory)
+                        self.assertEqual(run.call_args_list[0].args[0],
+                                         ["ditto", mount / "Liveshot.app", directory / "Liveshot.app"])
+                    attach = read.call_args.args[0]
+                    self.assertTrue({"-readonly", "-verify", "-nobrowse", "-noautoopen"}.issubset(attach))
+                    self.assertEqual(attach[attach.index("-mountpoint") + 1], mount)
+                    self.assertEqual(run.call_args.args[0], ["hdiutil", "detach", "-quiet", mount])

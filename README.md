@@ -10,20 +10,22 @@ The app interface is in Russian. The [English guide](docs/usage.md) pairs each i
 
 ## Download
 
-Open [GitHub Releases](https://github.com/Vlad1slav1vanov/liveshot/releases), including pre-releases. Choose **Portable** to run from an archive or **Installer** for a setup wizard. The ZIP names in v0.1.0 omit `-portable`. If no packages are listed yet, [build from source](#build-from-source).
+Open [GitHub Releases](https://github.com/Vlad1slav1vanov/liveshot/releases), including pre-releases. Choose **Portable** for an archive or **Installer** for the Windows setup wizard or Mac disk image. The ZIP names in v0.1.0 omit `-portable`. If no packages are listed yet, [build from source](#build-from-source).
 
 | System | Portable | Installer |
 |---|---|---|
 | Windows x64 | `windows-x64-portable.zip` | `windows-x64-installer.exe` |
 | Windows 11 ARM64 | `windows-arm64.zip` | — |
-| macOS 14+ · Apple Silicon | `macos-arm64-portable.zip` | `macos-arm64-installer.pkg` |
-| macOS 14+ · Intel | `macos-x64-portable.zip` | `macos-x64-installer.pkg` |
+| macOS 14+ · Apple Silicon | `macos-arm64-portable.zip` | `macos-arm64-installer.dmg` |
+| macOS 14+ · Intel | `macos-x64-portable.zip` | `macos-x64-installer.dmg` |
 | Linux x64 | `linux-x64.tar.gz` | — |
 | Linux ARM64 | `linux-arm64.tar.gz` | — |
 
 On Windows, check **Settings → System → About → System type** to choose your processor. The Windows ARM64 ZIP is available starting with the first release that lists it under **Portable**.
 
 Compare the package’s SHA-256 with `SHA256SUMS.txt` from the same release and check its publisher signing status in the release notes. See [installation and first launch](docs/usage.md#install-or-run-from-a-zip) and [Linux requirements](docs/usage.md#screenshots-on-linux).
+
+**On Mac**, open the DMG (for v0.2.0, extract the Portable ZIP), drag `Liveshot.app` to **Applications** and eject the image if mounted. Open the copy in Applications. Gatekeeper may flag ad hoc builds because they lack Developer ID and Apple notarization. See [first launch on macOS](docs/usage.md#first-launch-on-macos) for confirmation and screen recording permissions.
 
 ## Quick start
 

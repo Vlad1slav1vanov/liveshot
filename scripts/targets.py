@@ -50,8 +50,8 @@ class Target:
 TARGETS = {t.triple: t for t in (
     Target("x86_64-pc-windows-msvc", "windows-2025", installer_suffix=".exe"),
     Target("aarch64-pc-windows-msvc", "windows-11-arm"),
-    Target("aarch64-apple-darwin", "macos-26", installer_suffix=".pkg"),
-    Target("x86_64-apple-darwin", "macos-26-intel", installer_suffix=".pkg"),
+    Target("aarch64-apple-darwin", "macos-26", installer_suffix=".dmg"),
+    Target("x86_64-apple-darwin", "macos-26-intel", installer_suffix=".dmg"),
     Target("x86_64-unknown-linux-gnu", "ubuntu-24.04", "debian:12-slim"),
     Target("aarch64-unknown-linux-gnu", "ubuntu-24.04-arm", "debian:12-slim"),
 )}

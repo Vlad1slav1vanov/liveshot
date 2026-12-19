@@ -69,6 +69,8 @@ def inspect(directory, target, number):
     resources = ROOT / "assets/icons"
     if system == "macos":
         app = directory / macos_package.APP_NAME
+        if app.is_symlink() or not app.is_dir() or any(p.is_symlink() for p in app.rglob("*")):
+            raise ValueError(f"Expected a self-contained {app.name} without symlinks")
         contents = app / "Contents"
         docs = contents / "Resources"
         exe = contents / "MacOS/liveshot"
@@ -118,30 +120,29 @@ def payload(archive, directory, target, number, kind):
         unpack(archive, directory)
         yield directory
     elif target.system == "macos":
-        yield macos_package.expand_installer(archive, directory / "expanded", target.triple, number)
+        macos_package.copy_from_dmg(archive, directory)
+        yield directory
     else:
         with windows_package.installed_app(archive, directory / "install", number) as installed:
             yield installed
 
 
-def signature(archive, directory, exe, target, kind, notarized):
+def signing_report(archive, directory, exe, target, kind, notarized):
     if target.system == "windows":
-        return windows_package.signature(exe if kind == PORTABLE else archive)
+        return {"signing": windows_package.signature(exe if kind == PORTABLE else archive)}
     if target.system == "macos":
-        if notarized:
-            macos_package.verify_notarization(directory / macos_package.APP_NAME,
-                                              archive if kind == INSTALLER else None)
-            return "developer-id-notarized"
-        return "ad-hoc" if kind == PORTABLE else "unsigned"
-    return "unsigned"
+        image = archive if kind == INSTALLER else None
+        return macos_package.verify_signing(directory / macos_package.APP_NAME, image, notarized=notarized)
+    return {"signing": "unsigned"}
 
 
 def verify(archive, target, number, kind=PORTABLE, *, notarized=False):
     with tempfile.TemporaryDirectory() as tmp, payload(archive, Path(tmp), target, number, kind) as directory:
         exe = inspect(directory, target, number)
+        signatures = signing_report(archive, directory, exe, target, kind, notarized)
         subprocess.run([exe, "--help"], cwd=exe.parent, check=True, timeout=15)
         report = {"filename": archive.name, "version": number, "target": target.triple,
-                  "kind": kind, "signing": signature(archive, directory, exe, target, kind, notarized),
+                  "kind": kind, **signatures,
                   "sha256": sha256(archive.read_bytes()).hexdigest(),
                   "payload_sha256": sha256(exe.read_bytes()).hexdigest(),
                   "os": platform.platform(), "python": platform.python_version(),
@@ -170,10 +171,10 @@ if __name__ == "__main__":
     parser.add_argument("triple", choices=TARGETS)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--with-installer", action="store_true", help="Verify both native formats")
-    parser.add_argument("--require-notarized", action="store_true", help="Verify public macOS signatures and tickets")
+    parser.add_argument("--require-notarized", action="store_true", help="Verify Developer ID signatures and tickets")
     args = parser.parse_args()
     target = TARGETS[args.triple]
     if args.require_notarized and (target.system != "macos" or not args.with_installer):
-        parser.error("Public signature verification requires both macOS formats")
+        parser.error("Developer ID verification requires both macOS formats")
     kinds = target.kinds if args.with_installer else (PORTABLE,)
     verify_set(args.directory, target, version(), kinds, notarized=args.require_notarized)

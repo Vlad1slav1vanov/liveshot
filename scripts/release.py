@@ -12,11 +12,14 @@ from targets import INSTALLER, PORTABLE, ROOT, TARGETS, report_name, version
 
 SUMS = "SHA256SUMS.txt"
 REPOSITORY = "Vlad1slav1vanov/liveshot"
+AD_HOC = "ad-hoc"
+NOTARIZED = "developer-id-notarized"
+MACOS_DISTRIBUTIONS = (AD_HOC, NOTARIZED)
 SIGNING_LABELS = {
     "unsigned": "Unsigned / Без подписи",
     "authenticode": "Authenticode",
-    "ad-hoc": "Ad hoc / Локальная подпись",
-    "developer-id-notarized": "Developer ID + notarization / Developer ID и нотарификация",
+    AD_HOC: "App signed ad hoc / Локальная подпись приложения",
+    NOTARIZED: "Developer ID + notarization / Developer ID и нотарификация",
 }
 
 
@@ -67,6 +70,7 @@ def release_notes(number, records, repository, changelog=ROOT / "CHANGELOG.md"):
     if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repository):
         raise ValueError(f"Invalid GitHub repository: {repository}")
     base = f"https://github.com/{repository}/releases/download/v{number}"
+    docs = f"https://github.com/{repository}/blob/v{number}/docs"
     lines = [
         notes(changelog.read_text(encoding="utf-8"), number).rstrip(),
         "",
@@ -77,19 +81,40 @@ def release_notes(number, records, repository, changelog=ROOT / "CHANGELOG.md"):
         "",
         "Проверьте тип процессора в разделе **Параметры → Система → О системе → Тип системы**. "
         "Выберите `windows-arm64.zip` для Windows 11 на ARM64 или файлы Windows x64 для процессора x64.",
+        "",
+        "### macOS downloads / Загрузки для macOS",
+        "",
+        "Choose arm64 for Apple silicon or x64 for Intel. Verify SHA-256, open the DMG in Finder, "
+        "drag Liveshot.app into Applications, eject the image and launch the installed copy.",
+        "",
+        "Выберите arm64 для чипа Apple или x64 для Intel. Сверьте SHA-256, откройте DMG в Finder, "
+        "перетащите Liveshot.app в «Программы», извлеките образ и запустите установленную копию.",
     ]
+    if any(record["signing"] == AD_HOC for record in records):
+        lines.extend([
+            "",
+            "The Mac app in both formats has an ad hoc signature without Developer ID or Apple notarization. "
+            f"Gatekeeper may block the [first launch]({docs}/usage.md#first-launch-on-macos).",
+            "",
+            "Приложение в обоих форматах подписано локально без Developer ID и нотарификации Apple. "
+            f"Gatekeeper может заблокировать [первый запуск]({docs}/usage.ru.md#первый-запуск-на-macos).",
+        ])
     for kind, title in ((PORTABLE, "Portable"), (INSTALLER, "Installer")):
         lines.extend(["", f"### {title}", ""])
         for record in sorted(records, key=lambda item: item["filename"]):
             if record["kind"] == kind:
                 name = record["filename"]
-                lines.append(f"- [{name}]({base}/{name}) · {SIGNING_LABELS[record['signing']]}")
+                status = SIGNING_LABELS[record["signing"]]
+                if name.endswith(".dmg"):
+                    status += (" · Unsigned DMG / Образ без подписи" if record["container_signing"] == "unsigned"
+                               else " · Signed DMG / Подписанный образ")
+                lines.append(f"- [{name}]({base}/{name}) · {status}")
     lines.extend(["", f"Verify the download against [{SUMS}]({base}/{SUMS}). "
                   "Сверьте скачанный файл с контрольными суммами этого выпуска."])
     return "\n".join(lines) + "\n"
 
 
-def validate_record(record, archive, target, kind, number, commit, *, public=False):
+def validate_record(record, archive, target, kind, number, commit, *, macos_distribution):
     expected = {"target": target.triple, "kind": kind, "version": number, "commit": commit,
                 "filename": target.filename(number, kind), "sha256": digest(archive)}
     for field, value in expected.items():
@@ -100,10 +125,17 @@ def validate_record(record, archive, target, kind, number, commit, *, public=Fal
         raise ValueError(f"{archive.name}: invalid payload_sha256")
     signing = record.get("signing")
     if target.system == "macos":
-        allowed = {"developer-id-notarized"}
-        if not public:
-            allowed.add("ad-hoc" if kind == PORTABLE else "unsigned")
-    elif target.system == "windows":
+        if macos_distribution not in MACOS_DISTRIBUTIONS:
+            raise ValueError(f"Unknown macOS distribution: {macos_distribution!r}")
+        notarized = macos_distribution == NOTARIZED
+        app = "developer-id-application" if notarized else AD_HOC
+        container = "not-applicable" if kind == PORTABLE else (app if notarized else "unsigned")
+        if (signing != macos_distribution or record.get("app_signing") != app
+                or record.get("container_signing") != container or record.get("notarized") is not notarized):
+            raise ValueError(f"{archive.name}: expected {macos_distribution} "
+                             f"(app={app}, container={container}, notarized={notarized})")
+        return
+    if target.system == "windows":
         allowed = {"unsigned", "authenticode"}
     else:
         allowed = {"unsigned"}
@@ -116,19 +148,19 @@ def verify_pair(records, triple):
         raise ValueError(f"{triple}: Portable and Installer contain different executables")
 
 
-def target_reports(folder, target, number, commit, *, public=False):
+def target_reports(folder, target, number, commit, *, macos_distribution=AD_HOC):
     exact(folder, {name for kind in target.kinds for name in (target.filename(number, kind), report_name(kind))})
     reports = []
     for kind in target.kinds:
         archive = folder / target.filename(number, kind)
         record = json.loads((folder / report_name(kind)).read_bytes())
-        validate_record(record, archive, target, kind, number, commit, public=public)
+        validate_record(record, archive, target, kind, number, commit, macos_distribution=macos_distribution)
         reports.append(record)
     verify_pair(reports, target.triple)
     return reports
 
 
-def verify_bundle(bundle, number, commit, *, public=False, repository=REPOSITORY,
+def verify_bundle(bundle, number, commit, *, macos_distribution=AD_HOC, repository=REPOSITORY,
                   changelog=ROOT / "CHANGELOG.md"):
     assets = bundle / "assets"
     expected = {target.filename(number, kind): (target, kind)
@@ -145,7 +177,7 @@ def verify_bundle(bundle, number, commit, *, public=False, repository=REPOSITORY
     for record in records:
         name = record["filename"]
         target, kind = expected[name]
-        validate_record(record, assets / name, target, kind, number, commit, public=public)
+        validate_record(record, assets / name, target, kind, number, commit, macos_distribution=macos_distribution)
     for triple in TARGETS:
         verify_pair([record for record in records if record["target"] == triple], triple)
     if (bundle / "notes.md").read_text(encoding="utf-8") != release_notes(number, records, repository, changelog):
@@ -153,7 +185,9 @@ def verify_bundle(bundle, number, commit, *, public=False, repository=REPOSITORY
     return [*files, assets / SUMS]
 
 
-def assemble(packages, bundle, number, commit, *, signed=None, repository=REPOSITORY):
+def assemble(packages, bundle, number, commit, *, macos_distribution=AD_HOC, signed=None, repository=REPOSITORY):
+    if (macos_distribution == NOTARIZED) != (signed is not None):
+        raise ValueError(f"Only {NOTARIZED} requires the --signed directory")
     exact(packages, {"package-" + triple for triple in TARGETS})
     if signed is not None:
         exact(signed, {"signed-" + triple for triple, target in TARGETS.items() if target.system == "macos"})
@@ -162,7 +196,7 @@ def assemble(packages, bundle, number, commit, *, signed=None, repository=REPOSI
     for triple, target in TARGETS.items():
         folder = (signed / ("signed-" + triple) if signed is not None and target.system == "macos"
                   else packages / ("package-" + triple))
-        for record in target_reports(folder, target, number, commit, public=signed is not None):
+        for record in target_reports(folder, target, number, commit, macos_distribution=macos_distribution):
             records.append(record)
             sources.append(folder / record["filename"])
 
@@ -176,7 +210,7 @@ def assemble(packages, bundle, number, commit, *, signed=None, repository=REPOSI
     (bundle / "manifest.json").write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
     (bundle / "notes.md").write_text(notes_text, encoding="utf-8")
     (bundle / "commit.txt").write_text(commit + "\n")
-    verify_bundle(bundle, number, commit, public=signed is not None, repository=repository)
+    verify_bundle(bundle, number, commit, macos_distribution=macos_distribution, repository=repository)
     print((assets / SUMS).read_text())
 
 
@@ -198,8 +232,8 @@ def check_upload(release, files):
         raise ValueError(f"Check draft. Missing or changed: {wrong}. Unexpected: {unexpected}")
 
 
-def draft(bundle, tag, number, commit, *, repository=REPOSITORY):
-    files = verify_bundle(bundle, number, commit, public=True, repository=repository)
+def draft(bundle, tag, number, commit, *, macos_distribution, repository=REPOSITORY):
+    files = verify_bundle(bundle, number, commit, macos_distribution=macos_distribution, repository=repository)
     if existing(tag) is not None:
         raise ValueError(f"Draft or release already exists for {tag}. Review its assets manually.")
     validate_tag(tag, number, commit)
@@ -214,7 +248,7 @@ def draft(bundle, tag, number, commit, *, repository=REPOSITORY):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("check-tag")
+    tag_cmd = commands.add_parser("check-tag")
     assemble_cmd = commands.add_parser("assemble")
     assemble_cmd.add_argument("packages", type=Path)
     assemble_cmd.add_argument("bundle", type=Path)
@@ -224,7 +258,12 @@ def main():
     preview_cmd.add_argument("metadata", type=Path, help="Directory with Cargo.toml and CHANGELOG.md from the run")
     preview_cmd.add_argument("repository")
     preview_cmd.add_argument("revision")
-    commands.add_parser("draft").add_argument("bundle", type=Path)
+    draft_cmd = commands.add_parser("draft")
+    draft_cmd.add_argument("bundle", type=Path)
+    for command in (tag_cmd, draft_cmd):
+        command.add_argument("--macos-distribution", choices=MACOS_DISTRIBUTIONS, required=True)
+    assemble_cmd.add_argument("--macos-distribution", choices=MACOS_DISTRIBUTIONS, default=AD_HOC,
+                              help="Expected macOS signing mode (defaults to ad-hoc for preview builds)")
     args = parser.parse_args()
     if args.action == "verify-preview":
         try:
@@ -238,7 +277,8 @@ def main():
     if os.environ.get("GITHUB_SHA", commit) != commit:
         parser.error("Checkout does not match the workflow revision")
     if args.action == "assemble":
-        assemble(args.packages, args.bundle, number, commit, signed=args.signed,
+        assemble(args.packages, args.bundle, number, commit, macos_distribution=args.macos_distribution,
+                 signed=args.signed,
                  repository=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
         return
     if os.environ.get("GITHUB_REF_TYPE") != "tag":
@@ -248,7 +288,8 @@ def main():
         validate_tag(tag, number, commit)
         info(number)
     else:
-        draft(args.bundle, tag, number, commit, repository=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
+        draft(args.bundle, tag, number, commit, macos_distribution=args.macos_distribution,
+              repository=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
 
 
 if __name__ == "__main__":

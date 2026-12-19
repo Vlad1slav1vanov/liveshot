@@ -164,7 +164,7 @@ def pack(binary, dist, target, version, *, with_installer=False):
         if with_installer:
             installer = dist / local_filename(version, target, INSTALLER)
             if target in macos_package.ARCHITECTURES:
-                macos_package.build_installer(stage, installer, target, version)
+                macos_package.build_dmg(stage, installer)
             else:
                 windows_package.build_installer(stage, installer, version)
             archives[INSTALLER] = installer

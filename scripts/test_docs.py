@@ -28,7 +28,7 @@ def check_links(path, text):
 def check_table(text):
     expected = [tuple(f"`{t.filename('V', kind).removeprefix('liveshot-V-')}`" for kind in t.kinds)
                 for t in TARGETS.values()]
-    actual = re.findall(r"^\|[^|\n]+\| (`[a-z0-9-]+\.(?:zip|tar\.gz)`) \| (`[a-z0-9-]+\.(?:pkg|exe)`|—) \|$",
+    actual = re.findall(r"^\|[^|\n]+\| (`[a-z0-9-]+\.(?:zip|tar\.gz)`) \| (`[a-z0-9-]+\.[a-z]+`|—) \|$",
                         text, re.MULTILINE)
     actual = [tuple(cell for cell in row if cell != "—") for row in actual]
     if sorted(expected) != sorted(actual):
@@ -59,9 +59,29 @@ class DocumentationTests(unittest.TestCase):
         for path in (ROOT / "docs").glob("*.md"):
             check_links(path, path.read_text(encoding="utf-8"))
 
-    def test_bad_anchor_and_missing_target(self):
+    def test_bad_anchor(self):
         path = ROOT / "README.md"
         with self.assertRaisesRegex(ValueError, "missing anchor"):
             check_links(path, "[demo](#no-such-section)")
-        with self.assertRaisesRegex(ValueError, "matrix"):
-            check_table(path.read_text(encoding="utf-8").replace("macos-x64-installer.pkg", ""))
+
+    def test_mac_first_launch_in_both_languages(self):
+        instructions = (ROOT / "packaging/macos-README.txt").read_text(encoding="utf-8")
+        for guide, button in (("usage.md", "Open Anyway"), ("usage.ru.md", "Все равно открыть")):
+            with self.subTest(guide=guide):
+                text = (ROOT / "docs" / guide).read_text(encoding="utf-8")
+                for term in (button, "Liveshot.app", "SHA256SUMS.txt", "Developer ID", "arm64", "x64"):
+                    self.assertIn(term, instructions)
+                    self.assertIn(term, text)
+                self.assertIn("0.2.0", text)
+                for target in TARGETS.values():
+                    if target.system == "macos":
+                        for kind in target.kinds:
+                            self.assertIn(target.filename("V", kind).removeprefix("liveshot-V-"), text)
+
+    def test_missing_or_obsolete_mac_installer(self):
+        for name in ("README.md", "README.ru.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            for replacement in ("", "macos-x64-installer.pkg"):
+                with self.subTest(name=name, replacement=replacement):
+                    with self.assertRaisesRegex(ValueError, "matrix"):
+                        check_table(text.replace("macos-x64-installer.dmg", replacement))

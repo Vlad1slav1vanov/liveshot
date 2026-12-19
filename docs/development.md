@@ -33,7 +33,7 @@ The interface needs a graphical X11 or Wayland session and D-Bus. On a minimal X
 
 ### macOS
 
-From Terminal, run `xcode-select --install`, then install [Rust](https://rustup.rs/) and [Python 3.11 or newer](https://www.python.org/downloads/macos/). To test recording, give Liveshot screen recording and microphone permissions in System Settings. [First launch on macOS](usage.md#before-you-start)
+From Terminal, run `xcode-select --install`, then install [Rust](https://rustup.rs/) and [Python 3.11 or newer](https://www.python.org/downloads/macos/). Check that `python3 --version` shows at least 3.11 before packaging. To test recording, give Liveshot screen recording and microphone permissions in System Settings. [First launch on macOS](usage.md#first-launch-on-macos)
 
 ## Clone and run
 
@@ -71,9 +71,11 @@ In Windows PowerShell, replace `python3` with `python` or `py -3`. The last comm
 | Windows x64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Portable ZIP and setup EXE |
 | Windows 11 ARM64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Native ZIP containing the EXE |
 | Linux x64 or ARM64, Bash | `./scripts/build-linux.sh` | tar.gz |
-| macOS Intel or Apple Silicon, Terminal | `./scripts/build-macos.sh` | ZIP containing `Liveshot.app` and setup PKG |
+| macOS Intel or Apple Silicon, Terminal | `./scripts/build-macos.sh` | Portable ZIP and DMG containing the same `Liveshot.app` |
 
-Each command builds the target shown on the `host` line of `rustc -vV` and prints the output paths in `dist/native-*/packages/`. Use Debian 12 for Linux release compatibility. Public macOS releases use separate signing and notarization steps. [Package verification and release](releasing.md)
+Each command builds the target shown on the `host` line of `rustc -vV` and prints the output paths in `dist/native-*/packages/`. Use Debian 12 for Linux release compatibility.
+
+On Mac, the script signs the app locally (ad hoc) and creates the disk image with the built-in `hdiutil`. You can build and distribute both packages without an Apple Developer account. Gatekeeper may prompt on first launch. See [package verification](releasing.md#verify-the-native-release-package) and [release modes](releasing.md#choose-the-macos-release-mode).
 
 You can open PowerShell from WSL with `powershell.exe`. From PowerShell, change to a checkout on the Windows file system and run the Windows command above. Keep your checkout on the Linux file system when building Linux packages in WSL. [Windows and WSL interop](https://learn.microsoft.com/en-us/windows/dev-environment/wsl-interop)
 
@@ -85,4 +87,4 @@ Install the [GitHub CLI](https://cli.github.com/) inside WSL and run `gh auth lo
 ./scripts/build-all.sh Vlad1slav1vanov/liveshot main
 ```
 
-The script prints the SHA and a link to the run. When it finishes, look in `dist/release-preview/<ID>/assets/` for nine packages and `SHA256SUMS.txt`. The build uses the commit on the selected GitHub branch. The macOS packages in this bundle are for testing. [Prepare a public release](releasing.md#prepare-a-draft)
+The script prints the selected GitHub commit and a link to its run. On success, `dist/release-preview/<ID>/assets/` contains nine verified packages (six portable archives, one Windows setup EXE and two Mac DMGs) and `SHA256SUMS.txt`. If the branch still produces PKGs, a DMG is missing or a checksum fails, the script reports an error and keeps earlier downloads. This check creates no tag or release. [Prepare a public release](releasing.md#prepare-a-draft)

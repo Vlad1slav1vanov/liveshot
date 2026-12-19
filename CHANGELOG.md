@@ -1,5 +1,21 @@
 # Liveshot
 
+## 0.2.1
+
+### English
+
+- Replaced the unsigned macOS PKG that could fail the installer trust check with a DMG for Apple silicon and Intel. Open the DMG, drag Liveshot into Applications, eject the disk image and launch Liveshot from Applications. The portable ZIP is still available.
+- The app uses a local ad hoc signature. macOS may still ask you to approve Liveshot on first launch.
+
+Automated checks cover package contents, architecture and command-line startup on macOS, Windows and Linux. Manual testing on clean Apple silicon and Intel Macs and Windows PCs is pending, including first launch through the desktop, upgrades, screen capture and audio recording.
+
+### Русский
+
+- Заменили неподписанный PKG, который мог не пройти проверку доверия при установке на Mac, на DMG для Apple Silicon и Intel. Откройте образ, перетащите Liveshot в «Программы», извлеките образ и запустите Liveshot из «Программ». Портативный ZIP по-прежнему доступен.
+- У приложения локальная подпись ad hoc. При первом запуске macOS может попросить отдельно разрешить открытие Liveshot.
+
+Автоматические проверки охватывают содержимое пакетов, архитектуру и запуск из командной строки на macOS, Windows и Linux. Ручное тестирование на чистых Mac с Apple Silicon и Intel и на ПК с Windows ещё не проводилось. Предстоит проверить первый запуск через графический интерфейс, обновление, захват экрана и запись звука.
+
 ## 0.2.0
 
 ### English

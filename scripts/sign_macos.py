@@ -13,11 +13,11 @@ import tempfile
 import macos_package
 from package import output, pack_portable
 from release import target_reports, validate_tag
-from targets import INSTALLER, PORTABLE, ROOT, TARGETS, version
+from targets import APP_ID, INSTALLER, PORTABLE, ROOT, TARGETS, version
 from verify_package import inspect, unpack, verify_set
 
 SIGNING_INPUTS = (
-    "MACOS_CERTIFICATES_P12", "MACOS_CERTIFICATES_PASSWORD", "MACOS_APP_IDENTITY", "MACOS_INSTALLER_IDENTITY",
+    "MACOS_CERTIFICATES_P12", "MACOS_CERTIFICATES_PASSWORD", "MACOS_APP_IDENTITY",
     "APPLE_NOTARY_KEY_P8", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER",
 )
 
@@ -46,7 +46,7 @@ def temporary_keychain(directory, inputs):
         security("set-keychain-settings", "-lut", "7200", keychain)
         security("unlock-keychain", "-p", password, keychain)
         security("import", certificate, "-k", keychain, "-f", "pkcs12",
-                 "-P", inputs["MACOS_CERTIFICATES_PASSWORD"], "-T", "/usr/bin/codesign", "-T", "/usr/bin/productbuild")
+                 "-P", inputs["MACOS_CERTIFICATES_PASSWORD"], "-T", "/usr/bin/codesign")
         security("set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", password, keychain)
         yield keychain
     finally:
@@ -93,12 +93,13 @@ def sign(source, destination, target, number, commit):
             subprocess.run(["xcrun", "stapler", "staple", app], check=True)
             pack_portable(stage, signed / portable_name, target.triple)
 
-            installer = signed / target.filename(number, INSTALLER)
-            macos_package.build_installer(stage, installer, target.triple, number,
-                                          identity=inputs["MACOS_INSTALLER_IDENTITY"], keychain=keychain)
+            image = signed / target.filename(number, INSTALLER)
+            macos_package.build_dmg(stage, image)
+            subprocess.run(["codesign", "--timestamp", "--keychain", keychain, "--sign", inputs["MACOS_APP_IDENTITY"],
+                            "--identifier", APP_ID + ".dmg", image], check=True)
 
-        notarize(installer, credentials)
-        subprocess.run(["xcrun", "stapler", "staple", installer], check=True)
+        notarize(image, credentials)
+        subprocess.run(["xcrun", "stapler", "staple", image], check=True)
         verify_set(signed, target, number, target.kinds, notarized=True)
         shutil.copytree(signed, destination)
 

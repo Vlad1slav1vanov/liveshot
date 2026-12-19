@@ -8,7 +8,7 @@ Liveshot’s controls are in Russian. The labels in parentheses below match the 
 
 Download the package and `SHA256SUMS.txt` from the same [release](https://github.com/Vlad1slav1vanov/liveshot/releases). Compare the full hash next to your filename with the output of `Get-FileHash -Algorithm SHA256 <file>` in PowerShell, `shasum -a 256 <file>` on Mac or `sha256sum <file>` on Linux. Replace `<file>` with the path to the downloaded package. Stop if the values differ.
 
-Check the signing status for your download in the release notes. For an unsigned Windows EXE, [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may show a warning or block it under your device policy. Allow desktop microphone access if recording your voice. Windows N needs the Media Feature Pack for MP4. On macOS, in Privacy & Security, allow screen and system audio recording for capture and microphone access for voice. Restart Liveshot if prompted. If [macOS blocks an older archive](https://support.apple.com/en-us/102445), check its release notes and download source.
+Check the signing status for your download in the release notes. On Mac, see [first launch on macOS](#first-launch-on-macos). For an unsigned Windows EXE, [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may show a warning or block it under your device policy. Allow desktop microphone access if recording your voice. Windows N needs the Media Feature Pack for MP4.
 
 ## Install or run from a ZIP
 
@@ -16,9 +16,20 @@ On Windows, open **Settings → System → About** and check **System type**. Ch
 
 - **Windows x64.** Run the `windows-x64-installer.exe` wizard and open Liveshot from Start. To run without installing, extract `windows-x64-portable.zip` and open `liveshot.exe`. To uninstall, close Liveshot and go to Settings → Apps → Installed apps → Liveshot → Uninstall.
 - **Windows 11 ARM64.** Choose a release that lists `windows-arm64.zip` under **Portable**. Extract the ZIP and open `liveshot.exe`.
-- **macOS 14+ on Apple Silicon or Intel.** Check the chip or processor in About This Mac. Choose `macos-arm64-installer.pkg` for Apple Silicon or `macos-x64-installer.pkg` for Intel, complete the macOS Installer steps, then open Liveshot from Applications. For Portable, extract `macos-arm64-portable.zip` or `macos-x64-portable.zip`, move `Liveshot.app` to a permanent folder and open it.
 
-Version 0.1.0 uses ZIP names without `-portable`. To switch from a ZIP or update an installation, finish any capture, quit Liveshot and run the new installer. Your settings and saved captures carry over. If Windows start at login still points to an extracted copy, open the installed copy and choose Update (Обновить) under Settings → General → Start at login.
+Version 0.1.0 uses ZIP names without `-portable`. To update or switch from a ZIP on Windows x64, finish any capture, quit Liveshot and run the new installer. Your settings and saved captures carry over. If Windows start at login still points to an extracted copy, open the installed copy and choose Update (Обновить) under Settings → General → Start at login.
+
+### First launch on macOS
+
+1. On macOS 14 or later, check **Apple menu → About This Mac**. Choose `macos-arm64-installer.dmg` for Apple silicon or `macos-x64-installer.dmg` for Intel. For Portable or **v0.2.0**, use `macos-arm64-portable.zip` or `macos-x64-portable.zip`, respectively. The v0.2.0 PKG is unsigned.
+2. [Verify the download](#before-you-start). Open the DMG in Finder or extract the ZIP. If updating from a ZIP, PKG or DMG, finish any recording and quit Liveshot from the menu bar (Выход).
+3. Drag `Liveshot.app` to **Applications**. Choose **Replace** if updating. Your settings, screenshots and recordings carry over. Eject the disk image if mounted, then open Liveshot from Applications.
+
+Ad hoc builds are signed locally without Developer ID or Apple notarization. Gatekeeper may block the first launch. **Stop** if the checksum differs, macOS reports damage or malware, or your administrator blocks the app.
+
+If macOS cannot verify the developer, proceed only if you trust the source and verified the download. Dismiss the warning, then go to **System Settings → Privacy & Security**. Click **Open Anyway** next to Liveshot and confirm. This [creates an exception for Liveshot](https://support.apple.com/en-us/guide/mac-help/mh40616/mac). The button is available for about an hour after the attempt.
+
+Look for Liveshot in the menu bar. In **Privacy & Security**, separately allow screen and system audio recording for capture and microphone access for voice. Restart Liveshot if prompted. macOS may ask again after an update.
 
 ### Pin Liveshot to the taskbar
 
