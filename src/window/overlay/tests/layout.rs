@@ -1,5 +1,37 @@
 use super::*;
 
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn snapshot_can_start_on_the_former_toolbar_button_and_padding() {
+    let assert_clear = |editor: &Editor| {
+        let layout = sample_layout(editor, 1.);
+        assert!(layout.toolbar.surfaces().iter().all(Option::is_none));
+        assert!(layout.toolbar.buttons().next().is_none());
+        assert!(layout.targets().next().is_none());
+    };
+    for y in [78, 26] {
+        let mut editor = editor();
+        let start = Point::new(430., y as f32);
+        assert_clear(&editor);
+        editor.press(start, 6.);
+        assert_clear(&editor);
+        editor.release(start);
+        assert_clear(&editor);
+
+        editor.press(start, 6.);
+        let end = Point::new(630., start.y + 120.);
+        editor.motion(end);
+        assert_clear(&editor);
+        editor.release(end);
+        assert_eq!(editor.rect, IntRect::from_xywh(430, y, 200, 120));
+        assert!(
+            sample_layout(&editor, 1.)
+                .targets()
+                .any(|t| t.action == Action::Save && t.enabled)
+        );
+    }
+}
+
 #[test]
 fn size_badge_uses_source_pixels_and_stays_visible_at_the_top_edge() {
     let mut editor = editor();

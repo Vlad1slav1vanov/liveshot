@@ -1,6 +1,7 @@
 #[cfg(any(windows, target_os = "macos"))]
 use super::CaptureMode;
 use super::{Action, Fonts, Group, LIGHT, Layout, Patch, Point, Target, paint_panel, place};
+use crate::settings::ShotAction;
 use tiny_skia::{Color, IntRect, Rect};
 
 #[derive(PartialEq)]
@@ -80,8 +81,17 @@ pub(super) struct Tooltip {
 }
 
 impl Tooltip {
-    pub(super) fn selection_hint(point: Point, layout: &Layout, fonts: &mut Fonts) -> Option<Self> {
-        let text = "Выберите область";
+    pub(super) fn selection_hint(
+        point: Point,
+        layout: &Layout,
+        fonts: &mut Fonts,
+        after_selection: Option<ShotAction>,
+    ) -> Option<Self> {
+        let text = match (layout.toolbar.hint, after_selection) {
+            (None, Some(ShotAction::Copy)) => "Выделите область для копирования",
+            (None, Some(ShotAction::Save)) => "Выделите область для сохранения PNG",
+            _ => "Выберите область",
+        };
         let scale = layout.scale;
         let window = layout.window.to_rect();
         let width = (fonts.width(text, 13. * scale).ceil() + 16. * scale).min(window.width());

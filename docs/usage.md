@@ -62,10 +62,12 @@ These are the defaults. The menu shows current assignments. A shortcut targets t
 
 ## Select once for a screenshot, GIF or video
 
-1. Choose Capture area (Снять область). Drag a rectangle. Its size is in original pixels. Drag any of the eight handles to resize, or select Move (Переместить) to reposition it.
-2. Select Screenshot (Снимок), GIF or Video (Видео). The active mode is bold on a filled background. Actions appear below the selection, or above it when space is tight.
+1. Choose Capture area (Снять область) and drag a rectangle. On Windows and macOS, you can start anywhere, including at the top of the screen. The size is in original pixels. Drag any of the eight handles to resize, or select Move (Переместить) to reposition it.
+2. Once you finish selecting, the editor shows Screenshot (Снимок), GIF and Video (Видео) beside the selection. The active mode is bold on a filled background. Its actions appear below the buttons, or above them when space is tight. The buttons stay in place when you switch modes.
 3. For a screenshot, choose Copy (Копировать) or Save (Сохранить) to pick a PNG filename. Cancelling the dialog keeps your edits.
 4. To record that area, select GIF and the red circle, or Video and Start recording (Начать запись). In Video you can toggle microphone and system audio separately. A crossed-out icon means off. Use the cross, Cancel (Отмена) or Esc to cancel. Switching back to Screenshot before starting restores your annotations and undo history. Annotations stay out of recordings.
+
+When you start in GIF or Video, the mode buttons appear before you select an area. Switching to Screenshot at this point hides them. To return to recording, select an area or press Esc and start again with the recording command.
 
 **Annotate.** Choose the arrow, rectangle, pen or text tool. Click it again to deselect. Hold Shift while drawing with the pen to make a straight line. Press Enter to finish a caption. The color square opens a palette, gradient and HEX field such as `#2D7FF9`. Widths of 2, 3, 5 or 8 pixels apply to subsequent strokes.
 
@@ -75,7 +77,9 @@ These are the defaults. The menu shows current assignments. A shortcut targets t
 
 Changes take effect immediately. If saving fails, the previous value stays active and the row shows the reason.
 
-**General (Общие).** Area capture opens the editor by default. Full screen saves a PNG. Set each to Open editor (Открыть редактор), Copy (Копировать) or Save (Сохранить). When an automatic action is set, a hint appears before you release the mouse. Choose Capture and annotate area (Снять и разметить область) to edit once. If copying or saving fails, retry from the editor.
+**General (Общие).** Area capture opens the editor by default. Full screen saves a PNG. Set each to Open editor (Открыть редактор), Copy (Копировать) or Save (Сохранить).
+
+If you set area capture to Copy or Save, choosing Capture area (Снять область) shows the action beside the pointer. The hint disappears when you press the mouse button. Liveshot copies or saves the selection when you release it. To edit once, choose Capture and annotate area (Снять и разметить область). The hint says “Select an area” (Выберите область) and the editor opens after selection. If copying or saving fails, retry from the editor.
 
 The default folder is `Liveshot` under Pictures, typically `%USERPROFILE%\Pictures\Liveshot` or `~/Pictures/Liveshot`. Click the path to see it, Change (Изменить…) to pick another folder or Open (Открыть) to browse it. Automatic saves use a free name. Copying alone creates no file. General also controls notifications, start at login and the system, light or dark theme.
 

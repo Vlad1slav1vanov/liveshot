@@ -1,8 +1,22 @@
 use super::*;
+use crate::settings::ShotAction;
 
 #[test]
 fn selection_hint_moves_and_clears_without_leaving_pixels() {
+    check_selection_hint(None, "Выберите область");
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        check_selection_hint(Some(ShotAction::Copy), "Выделите область для копирования");
+        check_selection_hint(
+            Some(ShotAction::Save),
+            "Выделите область для сохранения PNG",
+        );
+    }
+}
+
+fn check_selection_hint(action: Option<ShotAction>, expected: &str) {
     let mut editor = editor();
+    editor.after_selection = action;
     let mut preview = Preview::default();
     let mut canvas = Pixmap::new(860, 480).unwrap();
     let mut fonts = Fonts::default();
@@ -35,24 +49,34 @@ fn selection_hint_moves_and_clears_without_leaving_pixels() {
 
     assert!(render(&mut preview, &editor, first).full);
     let hint = preview.layout.as_ref().unwrap().tooltip.as_ref().unwrap();
-    assert_eq!(hint.text, "Выберите область");
+    assert_eq!(hint.text, expected);
     assert!(hint.bounds.top() > first.y);
 
-    let near_panel = Point::new(400., 18.);
-    assert!(!render(&mut preview, &editor, near_panel).full);
-    let layout = preview.layout.as_ref().unwrap();
-    let hint = layout.tooltip.as_ref().unwrap();
-    assert!(
-        layout
-            .occupied()
-            .iter()
-            .all(|r| r.intersect(&hint.bounds).is_none())
-    );
-
-    assert!(!render(&mut preview, &editor, edge).full);
-    let hint = preview.layout.as_ref().unwrap().tooltip.as_ref().unwrap();
-    assert!(hint.bounds.bottom() < edge.y);
-    assert!(hint.bounds.right() <= 860.);
+    for point in [
+        Point::new(400., 18.),
+        Point::new(0., 0.),
+        Point::new(edge.x, 0.),
+        Point::new(0., edge.y),
+        edge,
+    ] {
+        assert!(!render(&mut preview, &editor, point).full);
+        let layout = preview.layout.as_ref().unwrap();
+        let hint = layout.tooltip.as_ref().unwrap();
+        assert_eq!(hint.text, expected);
+        assert_eq!(
+            layout.window.to_rect().intersect(&hint.bounds),
+            Some(hint.bounds)
+        );
+        assert!(hint.bounds.bottom() < point.y || hint.bounds.top() > point.y);
+        assert!(
+            layout
+                .occupied()
+                .iter()
+                .all(|r| r.intersect(&hint.bounds).is_none())
+        );
+        #[cfg(any(windows, target_os = "macos"))]
+        assert!(layout.toolbar.hint.is_none() && layout.targets().next().is_none());
+    }
 
     editor.press(edge, 6.);
     assert!(!render(&mut preview, &editor, edge).full);
@@ -60,7 +84,10 @@ fn selection_hint_moves_and_clears_without_leaving_pixels() {
 
     editor.release(edge);
     assert!(!render(&mut preview, &editor, edge).full);
-    assert!(preview.layout.as_ref().unwrap().tooltip.is_some());
+    let restored = preview.layout.as_ref().unwrap();
+    assert_eq!(restored.tooltip.as_ref().unwrap().text, expected);
+    #[cfg(any(windows, target_os = "macos"))]
+    assert!(restored.targets().next().is_none());
 }
 
 #[test]

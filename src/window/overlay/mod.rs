@@ -230,7 +230,7 @@ impl Preview {
             && layout.tooltip.is_none()
             && let Some(point) = pointer
         {
-            layout.tooltip = Tooltip::selection_hint(point, &layout, fonts);
+            layout.tooltip = Tooltip::selection_hint(point, &layout, fonts, editor.after_selection);
         }
         self.icons.update(&layout.toolbar, layout.dark);
         let base = if editor.mode == CaptureMode::Snapshot {

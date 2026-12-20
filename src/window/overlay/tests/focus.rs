@@ -1,5 +1,53 @@
 use super::*;
 
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn snapshot_keyboard_navigation_stays_on_the_canvas_until_selection() {
+    use crate::settings::ShotAction;
+    use crate::window::{KeyOutcome, controls::editor_key};
+    use winit::keyboard::NamedKey;
+
+    let mut editor = sample_editor(1120, 700);
+    let mut state = Interaction::default();
+    let targets: Vec<_> = sample_layout(&editor, 1.).targets().collect();
+    for (key, backwards) in [
+        (NamedKey::Tab, false),
+        (NamedKey::Tab, true),
+        (NamedKey::ArrowRight, false),
+        (NamedKey::ArrowDown, false),
+        (NamedKey::Space, false),
+    ] {
+        let outcome = editor_key(&targets, &mut state, key, backwards, false);
+        assert!(!matches!(outcome, KeyOutcome::Action(_)));
+        assert_eq!(state.focus, None);
+    }
+
+    editor.after_selection = Some(ShotAction::Copy);
+    assert!(editor.selection_key(NamedKey::Enter, Default::default()));
+    assert_eq!(editor.rect, IntRect::from_xywh(0, 0, 1120, 700));
+    assert_eq!(editor.after_selection, None);
+    let mut dragged = sample_editor(1120, 700);
+    dragged.press(Point::new(100., 70.), 6.);
+    dragged.release(Point::new(780., 410.));
+    let full_screen = Editor::new(Capture {
+        pixels: Pixmap::new(1120, 700).unwrap(),
+        display: None,
+        selected: true,
+    });
+    for selected in [&editor, &dragged, &full_screen] {
+        let targets: Vec<_> = sample_layout(selected, 1.).targets().collect();
+        let mut state = Interaction::default();
+        for group in [Group::Tools, Group::Modes, Group::Output] {
+            editor_key(&targets, &mut state, NamedKey::Tab, false, false);
+            assert!(
+                targets
+                    .iter()
+                    .any(|t| t.enabled && t.group == Some(group) && Some(t.action) == state.focus)
+            );
+        }
+    }
+}
+
 #[test]
 fn selected_stroke_width_keeps_its_marker() {
     let mut editor = sample_editor(1024, 680);

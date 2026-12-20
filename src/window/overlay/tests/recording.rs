@@ -1,6 +1,61 @@
 use super::*;
 
 #[test]
+fn switching_to_snapshot_before_selection_clears_the_panel_and_its_focus() {
+    use crate::window::{KeyOutcome, Press, controls::editor_key};
+    use winit::keyboard::NamedKey;
+
+    for mode in [CaptureMode::Gif, CaptureMode::Video] {
+        let mut editor = sample_editor(1120, 700);
+        editor.set_mode(mode);
+        let mut preview = Preview::default();
+        let mut fonts = Fonts::default();
+        let mut canvas = Pixmap::new(1120, 700).unwrap();
+        let mut controls = Interaction::default();
+        let mut targets = Vec::new();
+        let mut render = |editor: &Editor, controls: &mut Interaction, targets: &mut Vec<_>| {
+            preview
+                .render_with_controls(
+                    &mut canvas,
+                    &mut fonts,
+                    editor,
+                    targets,
+                    FrameOptions {
+                        notice: "",
+                        scale: 1.,
+                        controls,
+                        pointer: None,
+                        now: Instant::now(),
+                    },
+                )
+                .unwrap()
+        };
+        let snapshot = EditAction::Mode(CaptureMode::Snapshot);
+        controls.keyboard_focus(Some(Action::Edit(snapshot)));
+        render(&editor, &mut controls, &mut targets);
+        let button = targets
+            .iter()
+            .find(|t| t.action == Action::Edit(snapshot))
+            .unwrap();
+        let point = center(button.bounds);
+        assert_eq!(
+            editor_key(&targets, &mut controls, NamedKey::Enter, false, false),
+            KeyOutcome::Action(Action::Edit(snapshot))
+        );
+        editor.apply(snapshot);
+        assert!(!render(&editor, &mut controls, &mut targets).full);
+        assert_eq!(controls.focus, None);
+        assert_eq!(controls.press(target_at(&targets, point)), Press::Canvas);
+
+        let mut full = Pixmap::new(1120, 700).unwrap();
+        Preview::default()
+            .render(&mut full, &mut fonts, &editor, "", 1.)
+            .unwrap();
+        assert_same_pixels(&canvas, &full);
+    }
+}
+
+#[test]
 fn selected_mode_keeps_its_fill_while_the_neighbour_has_focus() {
     let mut editor = sample_editor(1120, 700);
     editor.set_mode(CaptureMode::Gif);

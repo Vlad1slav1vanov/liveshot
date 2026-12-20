@@ -29,6 +29,10 @@ impl Toolbar {
         obstacles: &[Rect],
     ) -> Self {
         use crate::settings::ShotAction;
+        #[cfg(any(windows, target_os = "macos"))]
+        if selection.is_none() && editor.mode == CaptureMode::Snapshot {
+            return Self::default();
+        }
         if selection.is_some() && !editor.selection_confirmed() {
             return Self::default();
         }
