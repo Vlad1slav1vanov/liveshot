@@ -14,7 +14,7 @@ winget install --id Rustlang.Rustup --exact
 winget install --id Python.Python.3.12 --exact
 ```
 
-Install the [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc) with the **Desktop development with C++** workload and a Windows SDK. On Windows ARM64, select the ARM64 MSVC components and the native ARM64 Rust toolchain. To build the Windows x64 setup EXE, install [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4) and add the folder containing `ISCC.exe` to PATH or set `$env:ISCC` to its full path.
+Install the [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc) with the **Desktop development with C++** workload and a Windows SDK. On Windows ARM64, select the ARM64 MSVC components and the native ARM64 Rust toolchain.
 
 Open a new PowerShell after installation. If MSVC is missing from the shell, use **Developer PowerShell for Visual Studio**.
 
@@ -68,12 +68,12 @@ In Windows PowerShell, replace `python3` with `python` or `py -3`. The last comm
 
 | Target | Command from the repository root | Files |
 |---|---|---|
-| Windows x64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Portable ZIP and setup EXE |
-| Windows 11 ARM64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Native ZIP containing the EXE |
+| Windows x64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | `liveshot-V-windows-x64-portable.zip` |
+| Windows 11 ARM64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | `liveshot-V-windows-arm64.zip` |
 | Linux x64 or ARM64, Bash | `./scripts/build-linux.sh` | tar.gz |
 | macOS Intel or Apple Silicon, Terminal | `./scripts/build-macos.sh` | Portable ZIP and DMG containing the same `Liveshot.app` |
 
-Each command builds the target shown on the `host` line of `rustc -vV` and prints the output paths in `dist/native-*/packages/`. Use Debian 12 for Linux release compatibility.
+Each command builds the target shown on the `host` line of `rustc -vV` and prints the output paths in `dist/native-*/packages/`. Windows produces one Portable ZIP. `V` stands for the version in `Cargo.toml`. Use Debian 12 for Linux release compatibility.
 
 On Mac, the script signs the app locally (ad hoc) and creates the disk image with the built-in `hdiutil`. You can build and distribute both packages without an Apple Developer account. Gatekeeper may prompt on first launch. See [package verification](releasing.md#verify-the-native-release-package) and [release modes](releasing.md#choose-the-macos-release-mode).
 
@@ -87,4 +87,4 @@ Install the [GitHub CLI](https://cli.github.com/) inside WSL and run `gh auth lo
 ./scripts/build-all.sh Vlad1slav1vanov/liveshot main
 ```
 
-The script prints the selected GitHub commit and a link to its run. On success, `dist/release-preview/<ID>/assets/` contains nine verified packages (six portable archives, one Windows setup EXE and two Mac DMGs) and `SHA256SUMS.txt`. If the branch still produces PKGs, a DMG is missing or a checksum fails, the script reports an error and keeps earlier downloads. This check creates no tag or release. [Prepare a public release](releasing.md#prepare-a-draft)
+The script prints the selected GitHub commit and a link to its run. On success, `dist/release-preview/<ID>/assets/` contains eight verified packages (six portable archives and two Mac DMGs) and `SHA256SUMS.txt`. If the branch still produces a Windows installer or PKG, a package is missing or a checksum fails, the script reports an error and keeps earlier downloads. This check creates no tag or release. [Prepare a public release](releasing.md#prepare-a-draft)

@@ -89,6 +89,10 @@ impl App {
             }
             #[cfg(any(windows, target_os = "macos"))]
             Set::ManageLogin => startup::open_login_settings(),
+            #[cfg(windows)]
+            Set::CreateDesktopShortcut => {
+                return ui.desktop_shortcut_result(startup::create_desktop_shortcut());
+            }
             #[cfg(any(windows, target_os = "macos"))]
             Set::Profile(change) => {
                 let result =

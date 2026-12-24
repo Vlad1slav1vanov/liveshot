@@ -8,8 +8,8 @@ Use the command for your platform to package the target shown by `rustc -vV`. Ea
 
 | Platform | Command | Packages |
 |---|---|---|
-| Windows x64 | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Portable ZIP and setup EXE |
-| Windows ARM64 | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Portable ZIP |
+| Windows x64 | `powershell -NoProfile -File .\scripts\build-windows.ps1` | `liveshot-V-windows-x64-portable.zip` |
+| Windows 11 ARM64 | `powershell -NoProfile -File .\scripts\build-windows.ps1` | `liveshot-V-windows-arm64.zip` |
 | Debian 12 x64 or ARM64 | `./scripts/build-linux.sh` | tar.gz |
 | macOS Intel or Apple Silicon | `./scripts/build-macos.sh` | Portable ZIP and DMG with the same `Liveshot.app` |
 
@@ -26,7 +26,7 @@ On Windows, if the startup shortcut test reports a different saved path, check `
 
 Running `scripts/package.py` directly without `--stage` keeps the full Rust triple in filenames under `dist`. To cross-build an existing GNU configuration, supply a suitable linker and Rust target, then run `python3 scripts/package.py --target x86_64-pc-windows-gnu`.
 
-For the Windows x64 wizard, install [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4). Put `ISCC.exe` on `PATH` or set `ISCC` to the full compiler path.
+On Windows the PowerShell script produces one ZIP. `V` stands for the version in `Cargo.toml`.
 
 On Mac, `./scripts/build-macos.sh` signs the app locally with `codesign` and creates a read-only DMG using `hdiutil`. No Apple Developer account or signing secrets are needed. Expect paths ending in `-portable.zip` and `-installer.dmg` for the host architecture. Use the pair only when the command succeeds and both files exist.
 
@@ -39,7 +39,14 @@ python3 scripts/package.py --stage dist/check
 python3 scripts/verify_package.py x86_64-unknown-linux-gnu dist/check
 ```
 
-On Windows x64 and macOS, pass `--with-installer` to both commands to build and check the pair. Use a Windows account without an existing Liveshot installation. The Windows verifier installs in a temporary directory, checks the Start Menu shortcut and uninstall entry, and uninstalls the test copy. On Linux, expect the tar.gz and `report-portable.json`.
+On Linux, expect the tar.gz and `report-portable.json`. On Windows x64, run the following in PowerShell. For Windows 11 ARM64, substitute `aarch64-pc-windows-msvc`.
+
+```powershell
+python scripts/package.py --stage dist/check
+python scripts/verify_package.py x86_64-pc-windows-msvc dist/check
+```
+
+Check for one ZIP and `report-portable.json`. Verify the architecture and Authenticode status of the extracted EXE. The report lists the size of the download (`archive_bytes`), its EXE (`executable_bytes`), the extracted folder (`unpacked_bytes`) and the space saved (`saved_bytes`). Sum file lengths after extracting only the outer ZIP, counting `LICENSES.txt` and the unopened `ThirdPartyLicenses.zip` once each. Subtract that sum from the length of the same EXE plus the six original license and source files listed [below](#review-licenses). The difference must be positive.
 
 On Apple silicon, use the commands below. On Intel, substitute `x86_64-apple-darwin`.
 
@@ -57,15 +64,15 @@ Check that the verifier mounts the DMG read-only, checks the Applications link a
 | `container_signing` | `not-applicable` | `unsigned` | `not-applicable` | `developer-id-application` |
 | `notarized` | `false` | `false` | `true` | `true` |
 
-On Windows 11 ARM64, stage with `python scripts/package.py --stage dist/check`, then run `python scripts/verify_package.py aarch64-pc-windows-msvc dist/check`. Expect `liveshot-<version>-windows-arm64.zip` and `report-portable.json`.
-
-The verifier runs the unpacked or installed executable with `--help`. Use only trusted builds. It checks architecture, notices and resources and records the final file and executable hashes, package type, signing status, Git revision, tool versions and Linux library requirements. Use a clean checkout for release evidence so the revision identifies the sources that produced the package.
+The verifier runs the extracted executable with `--help`. Use only trusted builds. It checks architecture, notices and resources and records the final file and executable hashes, package type, signing status, Git revision, tool versions and Linux library requirements. Use a clean checkout for release evidence so the revision identifies the sources that produced the package.
 
 ## Review licenses
 
 Review the normal dependency graph and embedded resources whenever dependencies or artwork change. The tool reads crates.io archives from the Cargo cache, checks the hashes against Cargo.lock and combines notices for the release targets plus local Windows GNU and GNULLVM builds. Run `python3 scripts/notices.py --write` after reviewing changes, then inspect the diff and run the checks above. For a new license or missing notice, review the actual terms and add any required texts and sources before changing the checks.
 
-Each package distributes the project license, Lucide and Feather notices, the third-party notices, the original option-ext source archive and Rust standard library notices. They live beside the EXE, under `Liveshot.app/Contents/Resources` or under `share/doc/liveshot`. The Windows installer also distributes the Inno Setup license. Include all resources before signing on macOS.
+Both Windows ZIPs contain `liveshot.exe`, `LICENSE`, `LICENSE-LUCIDE.txt`, `LICENSE-FEATHER.txt`, the bilingual `LICENSES.txt` guide and `ThirdPartyLicenses.zip` at the root. Open the nested ZIP offline. It must contain exactly `THIRD_PARTY_NOTICES.md`, `COPYRIGHT-library.html` and the original `option-ext-<version>.crate` named in the notices. Verify all six original files against the build inputs, including the archive of source code.
+
+On macOS and Linux, keep all six files together under `Liveshot.app/Contents/Resources` or `share/doc/liveshot` respectively. Include all resources before signing on macOS.
 
 ## Rehearse without publishing
 
@@ -75,7 +82,9 @@ Use **Check Liveshot** on a pull request, a push to main or a manual run. These 
 
 From WSL, run `./scripts/build-all.sh OWNER/REPO BRANCH` with an authenticated GitHub CLI account that can dispatch the workflow. It prints the selected commit and run URL, then verifies and saves that run’s bundle under `dist/release-preview/<run-id>/`. This bundle has the check builds, including locally signed macOS apps. The tagged workflow prepares the final `release-candidate` separately.
 
-The `release-preview` artifact contains `notes.md`, `manifest.json`, `commit.txt` and an `assets` directory. The assets contain six portable archives, including the Windows ARM64 ZIP, one Windows setup EXE, two Mac DMGs and `SHA256SUMS.txt`. From the assets directory run `sha256sum --check SHA256SUMS.txt` on Linux or `shasum -a 256 -c SHA256SUMS.txt` on Mac. On Windows compare `Get-FileHash -Algorithm SHA256` for each file against the matching line.
+The `release-preview` artifact contains `notes.md`, `manifest.json`, `commit.txt` and an `assets` directory. Confirm eight manifest entries, including size measurements for both Windows targets. The nine files in `assets` are six portable archives, two Mac DMGs and `SHA256SUMS.txt` with eight checksums. A legacy Windows installer, PKG, missing package, wrong revision or checksum mismatch fails the WSL check and leaves previous downloads intact.
+
+From the assets directory run `sha256sum --check SHA256SUMS.txt` on Linux or `shasum -a 256 -c SHA256SUMS.txt` on Mac. On Windows compare `Get-FileHash -Algorithm SHA256` for each file against the matching line.
 
 To reproduce assembly locally, check out that exact commit, extract the native artifacts under `packages/package-<triple>/` and run `python3 scripts/release.py assemble packages bundle` with a fresh output directory. Review the notes and verify the checksums in `bundle/assets`.
 
@@ -104,8 +113,8 @@ The signing jobs use temporary keychains and sign both the app and the disk imag
 
 1. Choose an unused numeric version, update Cargo.toml and the root package in Cargo.lock together, and add exactly one matching `## X.Y.Z` section with nonempty `### English` and `### Русский` sections in CHANGELOG.md. Record tested systems and pending live tests. The release script adds the **Portable** and **Installer** links and signing status.
 2. Review the [macOS release mode](#choose-the-macos-release-mode) and a successful rehearsal for that revision. When the maintainer decides to prepare the release, create and push the matching tag at the reviewed commit. Keep release tags restricted to trusted maintainers.
-3. **Prepare Liveshot draft** verifies the tag, repeats the native checks and assembles `release-candidate` in the selected mode. The draft job rechecks the tag, manifest, notes and checksums before uploading all ten attachments. The checksums cover the final bytes of each download.
-4. Download the draft attachments and compare every digest with `release-candidate` from the same run. Complete the [desktop acceptance](#desktop-acceptance). Confirm one link per package under **Portable** or **Installer**, including a DMG for each Mac architecture. Check the signing status and first-launch instructions in both languages. The first release with the Windows installer can use unsigned EXEs. The guide explains SmartScreen.
+3. **Prepare Liveshot draft** verifies the tag, repeats the native checks and assembles `release-candidate` in the selected mode. The draft job rechecks the tag, manifest, notes and checksums before uploading all nine attachments. The checksums cover the final bytes of each download.
+4. Download the draft attachments and compare every digest with `release-candidate` from the same run. Complete the [desktop acceptance](#desktop-acceptance). Confirm one link per package, with six archives under **Portable** and the two Mac DMGs under **Installer**. Check first-launch instructions and signing status in both languages. For each Windows ZIP, match the EXE’s signing status to its report, including any unsigned build. Verify the migration links and the SmartScreen guidance.
 5. After review, the maintainer publishes manually with **Pre-release** selected. Check the Releases link from each README and verify the package links as a visitor.
 
 ## Desktop acceptance
@@ -133,14 +142,20 @@ Copy this record for each architecture and scenario.
 
 ### Windows x64
 
-1. Record OS version, architecture, tag revision, filename, SHA-256 and SmartScreen prompts under normal policy. Complete the wizard, open Liveshot from Start and check its path, version, tray icon and a screen capture.
-2. Use the published v0.1.0 ZIP, change the save folder, shortcuts and recording settings, and save a capture. Quit the old copy, run the candidate installer and verify the values and files. If the portable copy uses start at login, update its shortcut from the installed app and confirm its target.
-3. Repeat with an older installed build using the same installer identifiers. For the first release with installers, use a test build with a lower version. Confirm the new version starts from the same path and loads the profile.
-4. Test the extra tasks in both installer languages. Check the desktop shortcut and startup both selected and cleared, the final launch checkbox, and the taskbar guide. Sign in again to check background launch, then disable startup in Windows and verify the installer shows and preserves that state on update. Test a conflicting desktop shortcut, a ZIP copy with startup enabled, and an unattended install. Uninstall through Settings and check removal of the Start Menu and installed copy’s startup shortcuts. The test profile, captures and unrelated shortcuts should remain. Record each result.
+Use a standard test account. For each scenario record the Windows version, architecture, release version, revision, ZIP name, SHA-256, SmartScreen prompts under normal policy and results in [Windows verification](windows-verification.md).
+
+1. **Clean launch.** Extract the ZIP to a persistent folder and run `liveshot.exe`. Check the path, version and tray menu. Verify that no Start entry, uninstall registration, desktop shortcut or startup entry appeared. Save and open a PNG. Record and play back a moving GIF and an MP4 with sound.
+2. **Desktop shortcut.** Create the shortcut from General, repeat and verify a single link to this EXE with no arguments. Quit and launch from the shortcut. Test a conflicting file in a separate run and verify it stays unchanged. After moving the app, check that the old link is preserved and retry after freeing its name.
+3. **Startup.** Enable start at login, sign in again and check for one background instance. Disable startup in Windows and confirm Liveshot honors that choice. Verify that disabling start at login in Liveshot leaves the desktop shortcut intact.
+4. **Portable update and removal.** Start with a published ZIP, change the save folder, hotkeys and recording options, save a capture and quit. Replace the package files at the same path. Verify the settings, captures, shortcut targets and login behavior. Follow the [removal instructions](usage.md#switch-to-windows-portable). Check that user files, settings and unrelated shortcuts remain.
+
+#### First release after retiring the Windows installer
+
+Separately, start with the published v0.2.1 x64 installation, a desktop shortcut, startup enabled and a saved capture. Follow [Switch to Windows Portable](usage.md#switch-to-windows-portable) in a different folder. Check that the existing installation and shortcuts stay intact until the user acts. Explicitly update startup and confirm its target. Remove the old version via Windows Settings and check that Portable, its startup link, settings and captures survive. Recreate the desktop shortcut and verify the target. Record this migration separately.
 
 ### Windows ARM64 portable
 
-For the first Windows ARM64 release, download the ARM64 ZIP from the draft and match its SHA-256 to `release-candidate` from the same run. On a Windows 11 ARM64 device, extract the ZIP, start `liveshot.exe`, find the tray icon and test global shortcuts with another app focused. Capture the full display and a selected area, then open both saved PNGs. Play back a GIF with motion and an MP4 with distinct audible signals from the microphone and system output.
+For the first Windows ARM64 release, download the ARM64 ZIP from the draft and match its SHA-256 to `release-candidate` from the same run. On a Windows 11 ARM64 device, extract the ZIP, start `liveshot.exe`, find the tray icon and test global shortcuts with another app focused. Create the desktop shortcut twice and confirm one normal launch link, independent of start at login. Capture the full display and a selected area, then open both saved PNGs. Play back a GIF with motion and an MP4 with distinct audible signals from the microphone and system output.
 
 Record the device, Windows version, release version and revision, ZIP name and SHA-256, and the result of each check in [Windows verification](windows-verification.md). Match the recorded hash to the draft attachment before publishing. Repeat acceptance if the attachment hash changes.
 

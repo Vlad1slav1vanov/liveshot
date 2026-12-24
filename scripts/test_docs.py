@@ -6,6 +6,12 @@ from urllib.parse import unquote
 from targets import ROOT, TARGETS
 
 
+WINDOWS_PACKAGES = {
+    "Windows x64": TARGETS["x86_64-pc-windows-msvc"].filename("V"),
+    "Windows 11 ARM64": TARGETS["aarch64-pc-windows-msvc"].filename("V"),
+}
+
+
 def check_links(path, text):
     for url in re.findall(r"\]\(([^)]+)\)", text):
         if "://" in url:
@@ -63,6 +69,41 @@ class DocumentationTests(unittest.TestCase):
         path = ROOT / "README.md"
         with self.assertRaisesRegex(ValueError, "missing anchor"):
             check_links(path, "[demo](#no-such-section)")
+
+    def test_windows_portable_links_and_downloads(self):
+        for suffix, migration, pin in (
+            ("", "switch-to-windows-portable", "pin-liveshot-to-the-taskbar"),
+            (".ru", "переход-на-windows-portable", "как-закрепить-liveshot-на-панели-задач"),
+        ):
+            with self.subTest(language=suffix or "en"):
+                readme = ROOT / f"README{suffix}.md"
+                text = readme.read_text(encoding="utf-8")
+                guide = f"docs/usage{suffix}.md"
+                self.assertIn(f"]({guide}#{migration})", text)
+                # The old installer opens this section on the default branch.
+                check_links(readme, f"[pin]({guide}#{pin})")
+                usage = (ROOT / guide).read_text(encoding="utf-8")
+                for term in ("liveshot.exe", "LICENSES.txt", "ThirdPartyLicenses.zip",
+                             "Создать ярлык на рабочем столе", "Автозапуск", "Обновить"):
+                    self.assertIn(term, usage)
+                for platform, filename in WINDOWS_PACKAGES.items():
+                    archive = filename.removeprefix("liveshot-V-")
+                    self.assertIn(archive, usage)
+                    self.assertIn(f"| {platform} | `{archive}` | — |", text)
+                with self.assertRaisesRegex(ValueError, "matrix"):
+                    check_table(text.replace("`windows-x64-portable.zip` | —",
+                                             "`windows-x64-portable.zip` | `windows-x64-installer.exe`"))
+
+    def test_windows_build_outputs(self):
+        for name in ("development.md", "development.ru.md", "releasing.md"):
+            with self.subTest(guide=name):
+                text = (ROOT / "docs" / name).read_text(encoding="utf-8")
+                outputs = re.findall(r"^\| (Windows [^,|]+)(?:, PowerShell)? \| "
+                                     r"`[^`]+scripts/build-windows\.ps1` \| `([^`]+)` \|$",
+                                     text.replace("\\", "/"), re.MULTILINE)
+                self.assertCountEqual(outputs, WINDOWS_PACKAGES.items())
+                self.assertNotIn("ISCC", text)
+                self.assertNotIn("Inno Setup", text)
 
     def test_mac_first_launch_in_both_languages(self):
         instructions = (ROOT / "packaging/macos-README.txt").read_text(encoding="utf-8")

@@ -12,12 +12,29 @@ Check the signing status for your download in the release notes. On Mac, see [fi
 
 ## Install or run from a ZIP
 
-On Windows, open **Settings → System → About** and check **System type**. Choose the files for your processor.
+On Windows, check **Settings → System → About → System type** and choose the matching archive under **Portable**.
 
-- **Windows x64.** Run the `windows-x64-installer.exe` wizard and open Liveshot from Start. To run without installing, extract `windows-x64-portable.zip` and open `liveshot.exe`. To uninstall, close Liveshot and go to Settings → Apps → Installed apps → Liveshot → Uninstall.
-- **Windows 11 ARM64.** Choose a release that lists `windows-arm64.zip` under **Portable**. Extract the ZIP and open `liveshot.exe`.
+- **Windows x64** — `windows-x64-portable.zip`. Version 0.1.0 uses ZIP names without `-portable`.
+- **Windows 11 ARM64** — `windows-arm64.zip`. Choose a release that lists this file.
 
-Version 0.1.0 uses ZIP names without `-portable`. To update or switch from a ZIP on Windows x64, finish any capture, quit Liveshot and run the new installer. Your settings and saved captures carry over. If Windows start at login still points to an extracted copy, open the installed copy and choose Update (Обновить) under Settings → General → Start at login.
+If you previously used the x64 setup wizard, [follow the migration steps](#switch-to-windows-portable). For a fresh start, [verify the ZIP](#before-you-start), extract it to a permanent folder and open `liveshot.exe` there. Look for Liveshot in the system tray. Portable uses your existing Windows user profile and adds no Start menu or Installed apps entry.
+
+**Desktop shortcut.** In Settings → General → Application (Настройки → Общие → Приложение), choose Create desktop shortcut (Создать ярлык на рабочем столе). The button creates `Liveshot.lnk` for the running copy. Pressing it again leaves the link intact. If the name is taken, check the existing file or shortcut target before renaming or removing it yourself. Retry after the name is free. [Start at login](#start-at-login) is a separate setting.
+
+**Offline licenses.** Open `LICENSES.txt` beside the EXE. You can read the notices and access the bundled source archive in `ThirdPartyLicenses.zip` without a network connection. Liveshot runs without extracting this inner ZIP.
+
+### Switch to Windows Portable
+
+The x64 wizard shipped with earlier releases, including 0.2.0 and 0.2.1. Keep the installed copy intact until you have checked the new one.
+
+1. Finish any capture and choose Quit (Выход) from the tray menu. Closing Settings leaves Liveshot running.
+2. Extract the verified ZIP to **a different permanent folder**. The old uninstaller needs its own EXE. Open the new `liveshot.exe` and check your save folder, hotkeys, recording settings and previous captures.
+3. If the installed copy starts at login, choose Update (Обновить) under **Настройки → Общие → Автозапуск** to switch startup to Portable. If Windows disabled startup, it stays disabled.
+4. Quit Liveshot. To remove the old installation, use **Windows Settings → Apps → Installed apps → Liveshot → Uninstall**. Reopen Portable, check start at login and create your desktop shortcut. If you already removed the old copy, you can enable start at login directly.
+
+**Update or move Portable.** Quit from the tray and replace only the files supplied in the ZIP. Keep the same EXE path so your shortcuts still work. When switching from an earlier ZIP with separate notices, extracting to an empty folder avoids leftover files. After a move, run the new EXE, check the target of the old desktop link, free its name and create the shortcut again. Update the startup link separately if needed.
+
+**Remove Portable.** If this copy starts at login, turn that setting off. Quit, remove its desktop shortcut and delete only the files listed in its ZIP. Keep your settings, screenshots, recordings and any other files in the folder.
 
 ### First launch on macOS
 
@@ -33,9 +50,7 @@ Look for Liveshot in the menu bar. In **Privacy & Security**, separately allow s
 
 ### Pin Liveshot to the taskbar
 
-The Windows x64 wizard adds Liveshot to Start. Under **Select Additional Tasks**, you can add a desktop shortcut or start Liveshot in the background when you sign in. The final page lets you launch Liveshot right away.
-
-To keep Liveshot on the taskbar, search for it in Start, right-click the result, and choose **Pin to taskbar**. If Windows has disabled startup or the Startup shortcut still points to a copy from a ZIP, open **Настройки → Общие → Автозапуск** in the installed app and follow its status message.
+Right-click `liveshot.exe` in the folder you intend to keep and choose **Pin to taskbar**. If needed, open **Show more options** first. For an older installation created by the wizard, right-click Liveshot in Start. After [switching to Portable](#switch-to-windows-portable), pin the new copy.
 
 ## Quick start
 
@@ -95,7 +110,7 @@ Choose Записать область to assign a separate shortcut for selecti
 
 Start at login (Автозапуск) is off by default. Turn it on in General to run in the background for your account. Signing in does not start capture.
 
-- Windows uses a shortcut to the current EXE. After moving it or switching to the installed copy, launch the new copy and update the shortcut in settings. Check Apps → Startup in Windows if disabled. Turning off the setting removes Liveshot’s shortcut. A second launch contacts the running instance. Shortcuts and scripts can use `liveshot.exe area`, `liveshot.exe full` and `liveshot.exe settings`.
+- Windows uses a separate Startup shortcut. If the EXE moved, quit the previous copy, launch the new one and choose Update (Обновить) in this row. If Windows disabled startup, check **Settings → Apps → Startup**. Turning off start at login removes the Startup link and leaves the desktop shortcut intact. A second launch contacts the running instance. Shortcuts and scripts can use `liveshot.exe area`, `liveshot.exe full` and `liveshot.exe settings`.
 - On Mac, approve the app in System Settings → General → Login Items & Extensions. After moving it, launch it again and toggle the setting if necessary. Turning it off unregisters the app.
 
 ## Color picker on Windows

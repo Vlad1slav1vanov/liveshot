@@ -28,7 +28,13 @@ use windows_sys::Win32::{
 const ENTRY: &str = "Liveshot.lnk";
 const MARKER: &str = "Liveshot · io.github.Vlad1slav1vanov.Liveshot";
 const BACKGROUND: &str = "--background";
-const DESKTOP_MARKER: &str = "Liveshot · io.github.Vlad1slav1vanov.Liveshot.installer";
+const DESKTOP_MARKER: &str = "Liveshot · io.github.Vlad1slav1vanov.Liveshot.portable";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DesktopShortcut {
+    Created,
+    AlreadyExists,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shortcut {
@@ -46,6 +52,13 @@ impl Shortcut {
 }
 
 struct Apartment;
+impl Apartment {
+    fn new() -> Result<Self> {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+        Ok(Self)
+    }
+}
+
 impl Drop for Apartment {
     fn drop(&mut self) {
         unsafe { CoUninitialize() }
@@ -53,8 +66,7 @@ impl Drop for Apartment {
 }
 
 fn with_shortcut<T>(shortcut: Shortcut, run: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
-    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let _apartment = Apartment;
+    let _apartment = Apartment::new()?;
     let (folder_id, _, _) = shortcut.properties();
     let folder = unsafe { SHGetKnownFolderPath(folder_id, KF_FLAG_DEFAULT, None)? };
     let mut path = PathBuf::from(unsafe { OsString::from_wide(folder.as_wide()) });
@@ -102,6 +114,28 @@ fn inspect(path: &Path) -> Result<Option<PathBuf>> {
     inspect_shortcut(path, Shortcut::Startup)
 }
 
+pub(crate) fn create_desktop_shortcut() -> Result<DesktopShortcut> {
+    let executable = std::env::current_exe()?;
+    with_shortcut(Shortcut::Desktop, |path| {
+        create_desktop_link(path, &executable)
+    })
+    .context("Не удалось создать ярлык на рабочем столе")
+}
+
+fn create_desktop_link(path: &Path, executable: &Path) -> Result<DesktopShortcut> {
+    if let Some(target) = inspect_shortcut(path, Shortcut::Desktop)
+        .context("Проверьте файл Liveshot.lnk на рабочем столе")?
+    {
+        ensure!(
+            same_executable(&target, executable),
+            "Ярлык ведёт к другой копии. Проверьте его в Windows"
+        );
+        return Ok(DesktopShortcut::AlreadyExists);
+    }
+    write_shortcut(path, executable, Shortcut::Desktop, None)?;
+    Ok(DesktopShortcut::Created)
+}
+
 fn change(path: &Path, executable: &Path, enabled: bool) -> Result<()> {
     let current = inspect(path)?;
     if !enabled {
@@ -143,7 +177,7 @@ fn write_shortcut(
         "Windows сохранила другой путь к Liveshot"
     );
     if current.is_none() {
-        staging.persist_noclobber(path)?;
+        staging.persist_noclobber(path).map_err(|e| e.error)?;
     } else {
         ensure!(inspect_shortcut(path, kind)? == current, "Ярлык изменился");
         staging.persist(path)?;
@@ -155,31 +189,6 @@ fn same_executable(target: &Path, executable: &Path) -> bool {
     target == executable
         || fs::canonicalize(executable)
             .is_ok_and(|exe| fs::canonicalize(target).is_ok_and(|target| target == exe))
-}
-
-fn remove_matching_entry(path: &Path, executable: &Path, kind: Shortcut) -> Result<()> {
-    // An unrecognized or unreadable shortcut may belong to another application.
-    let Ok(Some(target)) = inspect_shortcut(path, kind) else {
-        return Ok(());
-    };
-    if !same_executable(&target, executable) {
-        return Ok(());
-    }
-    delete_shortcut(path)
-}
-
-fn delete_shortcut(path: &Path) -> Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        result => result.context("Не удалось удалить ярлык установленного Liveshot"),
-    }
-}
-
-pub(crate) fn remove_installed_autostart() -> Result<()> {
-    let executable = std::env::current_exe()?;
-    with_shortcut(Shortcut::Startup, |path| {
-        remove_matching_entry(path, &executable, Shortcut::Startup)
-    })
 }
 
 // The shell owns approval. Query only, never write this value or guess what
@@ -199,7 +208,11 @@ fn approval() -> LoginState {
             &mut size,
         )
     };
-    match (status, size, value[0]) {
+    approval_state(status, size, value[0])
+}
+
+fn approval_state(status: u32, size: u32, first_byte: u8) -> LoginState {
+    match (status, size, first_byte) {
         (ERROR_FILE_NOT_FOUND, _, _) | (ERROR_SUCCESS, 12, 2 | 6) => LoginState::On,
         (ERROR_SUCCESS, 12, 3 | 7) => LoginState::Approval,
         _ => LoginState::Unavailable(
@@ -208,18 +221,20 @@ fn approval() -> LoginState {
     }
 }
 
+fn startup_state(path: &Path, executable: &Path) -> Result<LoginState> {
+    Ok(match inspect(path)? {
+        None => LoginState::Off,
+        Some(target) if !same_executable(&target, executable) || !target.is_file() => {
+            LoginState::Moved
+        }
+        Some(_) => approval(),
+    })
+}
+
 pub(crate) fn login_state() -> LoginState {
     let read = || {
         let executable = std::env::current_exe()?;
-        with_shortcut(Shortcut::Startup, |path| {
-            Ok(match inspect(path)? {
-                None => LoginState::Off,
-                Some(target) if !same_executable(&target, &executable) || !target.is_file() => {
-                    LoginState::Moved
-                }
-                Some(_) => approval(),
-            })
-        })
+        with_shortcut(Shortcut::Startup, |path| startup_state(path, &executable))
     };
     read()
         .unwrap_or_else(|e| LoginState::Unavailable(format!("Проверьте автозапуск в Windows. {e}")))
@@ -229,92 +244,6 @@ pub(crate) fn set_login(enabled: bool) -> Result<()> {
     let executable = std::env::current_exe()?;
     with_shortcut(Shortcut::Startup, |path| change(path, &executable, enabled))
         .context("Не удалось изменить автозапуск")
-}
-
-// Keep these exit codes in sync with packaging/liveshot.iss.
-const ABSENT: i32 = 0;
-const PRESENT: i32 = 10;
-const BLOCKED: i32 = 11;
-const OTHER_COPY: i32 = 12;
-const FAILED: i32 = 13;
-
-fn approval_code(state: LoginState) -> i32 {
-    match state {
-        LoginState::On => PRESENT,
-        LoginState::Approval => BLOCKED,
-        _ => FAILED,
-    }
-}
-
-fn installer_state(path: &Path, executable: &Path, kind: Shortcut) -> Result<i32> {
-    Ok(match inspect_shortcut(path, kind)? {
-        None => ABSENT,
-        Some(target) if !same_executable(&target, executable) => OTHER_COPY,
-        Some(_) if kind == Shortcut::Startup => approval_code(approval()),
-        Some(_) => PRESENT,
-    })
-}
-
-fn install_shortcut(
-    path: &Path,
-    executable: &Path,
-    kind: Shortcut,
-    allowed: impl FnOnce() -> i32,
-) -> Result<i32> {
-    if let Some(target) = inspect_shortcut(path, kind)? {
-        return Ok(if same_executable(&target, executable) {
-            allowed()
-        } else {
-            OTHER_COPY
-        });
-    }
-    let state = allowed();
-    if state == PRESENT {
-        write_shortcut(path, executable, kind, None)?;
-    }
-    Ok(state)
-}
-
-pub(crate) fn installer_shortcut_command() -> Option<i32> {
-    let mut args = std::env::args_os().skip(1);
-    let flag = args.next()?;
-    let (kind, enable) = match flag.to_str()? {
-        "--installer-probe-startup" => (Shortcut::Startup, None),
-        "--installer-probe-desktop" => (Shortcut::Desktop, None),
-        "--installer-enable-startup" => (Shortcut::Startup, Some(true)),
-        "--installer-disable-startup" => (Shortcut::Startup, Some(false)),
-        "--installer-add-desktop" => (Shortcut::Desktop, Some(true)),
-        "--installer-remove-desktop" => (Shortcut::Desktop, Some(false)),
-        _ => return None,
-    };
-    let mut run = || -> Result<i32> {
-        let executable = match enable {
-            Some(_) => std::env::current_exe()?,
-            None => PathBuf::from(args.next().context("Missing installed executable path")?),
-        };
-        ensure!(executable.is_absolute() && args.next().is_none());
-        with_shortcut(kind, |path| match enable {
-            None => installer_state(path, &executable, kind),
-            Some(true) => install_shortcut(path, &executable, kind, || {
-                if kind == Shortcut::Startup {
-                    approval_code(approval())
-                } else {
-                    PRESENT
-                }
-            }),
-            Some(false) => {
-                match inspect_shortcut(path, kind)? {
-                    Some(target) if !same_executable(&target, &executable) => {
-                        return Ok(OTHER_COPY);
-                    }
-                    Some(_) => delete_shortcut(path)?,
-                    None => {}
-                }
-                Ok(ABSENT)
-            }
-        })
-    };
-    Some(run().unwrap_or(FAILED))
 }
 
 pub(crate) fn open_login_settings() -> Result<()> {
@@ -341,85 +270,178 @@ mod tests {
     use super::*;
 
     #[test]
-    fn installer_leaves_blocked_autostart_as_it_was() {
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let _apartment = Apartment;
+    fn desktop_shortcut_is_idempotent_and_can_be_recreated() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let _apartment = Apartment::new().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join(ENTRY);
-        let executable = temp.path().join("Installed.exe");
+        let executable = temp.path().join("Мои снимки.exe");
         fs::write(&executable, b"").unwrap();
 
         assert_eq!(
-            install_shortcut(&path, &executable, Shortcut::Startup, || BLOCKED).unwrap(),
-            BLOCKED
+            create_desktop_link(&path, &executable).unwrap(),
+            DesktopShortcut::Created
         );
-        assert!(!path.exists());
-
-        change(&path, &executable, true).unwrap();
-        let link = fs::read(&path).unwrap();
         assert_eq!(
-            install_shortcut(&path, &executable, Shortcut::Startup, || BLOCKED).unwrap(),
-            BLOCKED
+            inspect_shortcut(&path, Shortcut::Desktop)
+                .unwrap()
+                .as_deref(),
+            Some(executable.as_path())
         );
-        assert_eq!(fs::read(path).unwrap(), link);
+        assert_eq!(Shortcut::Desktop.properties().2, "");
+        assert!(inspect(&path).is_err());
+        // A rewrite with identical bytes must also be detected.
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+            .unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let original = fs::read(&path).unwrap();
+        assert_eq!(
+            create_desktop_link(&path, &executable).unwrap(),
+            DesktopShortcut::AlreadyExists
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+
+        fs::remove_file(&path).unwrap();
+        assert_eq!(
+            create_desktop_link(&path, &executable).unwrap(),
+            DesktopShortcut::Created
+        );
     }
 
     #[test]
-    fn installer_keeps_the_portable_startup_shortcut() {
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let _apartment = Apartment;
+    fn desktop_shortcut_preserves_other_targets_markers_and_launch_modes() {
+        let _apartment = Apartment::new().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join(ENTRY);
-        let installed = temp.path().join("Installed.exe");
-        let portable = temp.path().join("Portable.exe");
-        fs::write(&portable, b"").unwrap();
-        change(&path, &portable, true).unwrap();
-
-        assert_eq!(
-            install_shortcut(&path, &installed, Shortcut::Startup, || PRESENT).unwrap(),
-            OTHER_COPY
-        );
-        assert_eq!(inspect(&path).unwrap(), Some(portable));
-    }
-
-    #[test]
-    fn installer_creates_one_shortcut_with_the_requested_launch_mode() {
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let _apartment = Apartment;
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join(ENTRY);
-        let executable = temp.path().join("Installed.exe");
-        fs::write(&executable, b"").unwrap();
-        for kind in [Shortcut::Startup, Shortcut::Desktop] {
-            assert_eq!(
-                install_shortcut(&path, &executable, kind, || PRESENT).unwrap(),
-                PRESENT
-            );
-            assert_eq!(
-                install_shortcut(&path, &executable, kind, || PRESENT).unwrap(),
-                PRESENT
-            );
-            assert_eq!(
-                inspect_shortcut(&path, kind).unwrap().as_deref(),
-                Some(executable.as_path())
-            );
-            remove_matching_entry(&path, &executable, kind).unwrap();
-            assert!(!path.exists());
+        let exe = temp.path().join("Liveshot.exe");
+        let other = temp.path().join("Other.exe");
+        fs::write(&exe, b"").unwrap();
+        fs::write(&other, b"").unwrap();
+        for (target, marker, args) in [
+            (&other, DESKTOP_MARKER, ""),
+            (
+                &exe,
+                "Liveshot · io.github.Vlad1slav1vanov.Liveshot.installer",
+                "",
+            ),
+            (&exe, "User shortcut", ""),
+            (&exe, DESKTOP_MARKER, BACKGROUND),
+        ] {
+            let shortcut = link().unwrap();
+            let file: IPersistFile = shortcut.cast().unwrap();
+            unsafe {
+                shortcut
+                    .SetPath(&HSTRING::from(target.as_os_str()))
+                    .unwrap();
+                shortcut.SetDescription(&HSTRING::from(marker)).unwrap();
+                shortcut.SetArguments(&HSTRING::from(args)).unwrap();
+                file.Save(&HSTRING::from(path.as_os_str()), false).unwrap();
+            }
+            let original = fs::read(&path).unwrap();
+            assert!(create_desktop_link(&path, &exe).is_err());
+            assert_eq!(fs::read(&path).unwrap(), original);
+            fs::remove_file(&path).unwrap();
         }
+        assert_eq!(
+            create_desktop_link(&path, &exe).unwrap(),
+            DesktopShortcut::Created
+        );
     }
+
+    #[test]
+    fn desktop_shortcut_preserves_unreadable_or_damaged_files() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _apartment = Apartment::new().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(ENTRY);
+        let exe = temp.path().join("Liveshot.exe");
+        fs::write(&exe, b"").unwrap();
+        create_desktop_link(&path, &exe).unwrap();
+        let original = fs::read(&path).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(create_desktop_link(&path, &exe).is_err());
+        drop(lock);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(
+            create_desktop_link(&path, &exe).unwrap(),
+            DesktopShortcut::AlreadyExists
+        );
+        fs::write(&path, b"damaged").unwrap();
+        assert!(create_desktop_link(&path, &exe).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"damaged");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(create_desktop_link(&path, &exe).is_err());
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn desktop_shortcut_cannot_replace_a_file_created_after_inspection() {
+        let _apartment = Apartment::new().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(ENTRY);
+        let exe = temp.path().join("Liveshot.exe");
+        fs::write(&exe, b"").unwrap();
+        let current = inspect_shortcut(&path, Shortcut::Desktop).unwrap();
+        assert!(current.is_none());
+        fs::write(&path, b"foreign").unwrap();
+        let _error = write_shortcut(&path, &exe, Shortcut::Desktop, current).unwrap_err();
+        assert_eq!(fs::read(&path).unwrap(), b"foreign");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(
+            create_desktop_link(&path, &exe).unwrap(),
+            DesktopShortcut::Created
+        );
+    }
+
+    #[test]
+    fn startup_respects_windows_approval() {
+        assert_eq!(approval_state(ERROR_FILE_NOT_FOUND, 0, 0), LoginState::On);
+        for value in [3, 7] {
+            assert_eq!(
+                approval_state(ERROR_SUCCESS, 12, value),
+                LoginState::Approval
+            );
+        }
+        for value in [2, 6] {
+            assert_eq!(approval_state(ERROR_SUCCESS, 12, value), LoginState::On);
+        }
+        assert!(matches!(
+            approval_state(ERROR_SUCCESS, 12, 0),
+            LoginState::Unavailable(_)
+        ));
+    }
+
     #[test]
     fn shortcut_is_owned_and_paths_survive_moves() {
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let _apartment = Apartment;
+        let _apartment = Apartment::new().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join(ENTRY);
         let original = temp.path().join("Мои снимки.exe");
         let moved = temp.path().join("Новая папка.exe");
         fs::write(&original, b"").unwrap();
-        assert_eq!(inspect(&path).unwrap(), None);
+        let (_, marker, arguments) = Shortcut::Startup.properties();
+        assert_eq!(marker, "Liveshot · io.github.Vlad1slav1vanov.Liveshot");
+        assert_eq!(arguments, "--background");
+        assert_eq!(startup_state(&path, &original).unwrap(), LoginState::Off);
         change(&path, &original, true).unwrap();
         assert_eq!(inspect(&path).unwrap(), Some(original.clone()));
+        let before = fs::read(&path).unwrap();
         fs::rename(&original, &moved).unwrap();
+        assert_eq!(startup_state(&path, &moved).unwrap(), LoginState::Moved);
+        assert_eq!(fs::read(&path).unwrap(), before);
         change(&path, &moved, true).unwrap();
         assert_eq!(inspect(&path).unwrap(), Some(moved.clone()));
         change(&path, &moved, false).unwrap();
@@ -427,31 +449,6 @@ mod tests {
         fs::write(&path, b"foreign").unwrap();
         assert!(change(&path, &moved, true).is_err());
         assert!(change(&path, &moved, false).is_err());
-        assert_eq!(fs::read(path).unwrap(), b"foreign");
-    }
-
-    #[test]
-    fn uninstall_removes_startup_only_for_its_own_executable() {
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let _apartment = Apartment;
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join(ENTRY);
-        let installed = temp.path().join("Installed.exe");
-        let portable = temp.path().join("Portable.exe");
-        fs::write(&installed, b"").unwrap();
-        fs::write(&portable, b"").unwrap();
-
-        change(&path, &portable, true).unwrap();
-        remove_matching_entry(&path, &installed, Shortcut::Startup).unwrap();
-        assert_eq!(inspect(&path).unwrap().as_deref(), Some(portable.as_path()));
-
-        change(&path, &installed, true).unwrap();
-        remove_matching_entry(&path, &installed, Shortcut::Startup).unwrap();
-        assert!(!path.exists());
-        remove_matching_entry(&path, &installed, Shortcut::Startup).unwrap();
-
-        fs::write(&path, b"foreign").unwrap();
-        remove_matching_entry(&path, &installed, Shortcut::Startup).unwrap();
         assert_eq!(fs::read(path).unwrap(), b"foreign");
     }
 }

@@ -274,6 +274,122 @@ fn toggle_hover_and_press_only_tint_the_track() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn desktop_shortcut_is_reachable_by_mouse_and_keyboard_at_minimum_width() {
+    let action = Action::Setting(Set::CreateDesktopShortcut);
+    for dark in [false, true] {
+        let mut screen = Screen::new(384, 280, 1.);
+        screen.dark = dark;
+        screen.state.keyboard_focus(Some(Action::Tab(General)));
+        screen.draw(None);
+        for _ in 0..screen.view.stops.len() {
+            screen.key(NamedKey::Tab, false);
+            if screen.state.focus == Some(action) {
+                break;
+            }
+        }
+        let hits = screen.draw(None);
+        assert_eq!(screen.state.focus, Some(action));
+        assert!(screen.view.scroll > 0.);
+        let button = hits.iter().find(|t| t.action == action).unwrap();
+        assert_eq!(button.bounds.height(), 36.);
+        assert!(button.bounds.right() <= 384.);
+        let rows = &screen.view.cache.as_ref().unwrap().layout.rows;
+        let (_, control) = rows
+            .iter()
+            .filter_map(|row| row.button())
+            .find(|(_, b)| b.action == action)
+            .unwrap();
+        let label = control.label.as_str();
+        assert_eq!(label, "Создать ярлык на рабочем столе");
+        assert!(screen.fonts.width(label, 14.) <= button.bounds.width());
+        let focused = screen.canvas.clone();
+        screen.state.keyboard_focus(None);
+        screen.draw(None);
+        assert_ne!(focused, screen.canvas);
+        screen.state.keyboard_focus(Some(action));
+        screen.key(NamedKey::Tab, false);
+        assert_eq!(screen.state.focus, Some(NOTIFICATIONS));
+        screen.draw(None);
+        screen
+            .view
+            .key(&mut screen.state, NamedKey::Tab, true, false, 280.);
+        assert_eq!(screen.state.focus, Some(action));
+        let hits = screen.draw(None);
+        let button = hits.iter().find(|t| t.action == action).unwrap();
+        assert_eq!(button.bounds.height(), 36.);
+        for key in [NamedKey::Space, NamedKey::Enter] {
+            assert_eq!(screen.key(key, false), KeyOutcome::Action(action));
+            assert_eq!(screen.key(key, true), KeyOutcome::Consumed);
+        }
+        let target = target_at(&hits, center(button));
+        screen.state.press(target);
+        assert_eq!(screen.state.release(None), None);
+        screen.state.press(target);
+        assert_eq!(screen.state.release(target.map(|t| t.action)), Some(action));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn desktop_shortcut_feedback_updates_layout_without_changing_profile_or_startup() {
+    let mut screen = Screen::new(384, 280, 1.);
+    screen.view.login = LoginState::Approval;
+    let profile = screen.data.profile.clone();
+    screen.draw(None);
+    for (result, message) in [
+        (Err(anyhow::anyhow!("Проверьте ярлык")), "Проверьте ярлык"),
+        (Ok(DesktopShortcut::Created), "Ярлык создан"),
+        (Ok(DesktopShortcut::AlreadyExists), "Ярлык уже существует"),
+    ] {
+        let failed = result.is_err();
+        let builds = screen.view.builds;
+        screen
+            .view
+            .desktop_shortcut_result(&mut screen.state, result);
+        screen.draw(None);
+        assert_eq!(screen.view.builds, builds + 1);
+        assert_eq!(
+            screen.state.focus,
+            Some(Action::Setting(Set::CreateDesktopShortcut))
+        );
+        assert_eq!(screen.view.error.is_some(), failed);
+        let rows = &screen.view.cache.as_ref().unwrap().layout.rows;
+        let hint = rows.iter().find(|row| {
+            matches!(&row.item, layout::Item::Text(label, _) if label.as_str() == message)
+        }).unwrap();
+        let bounds = hint.screen(screen.view.scroll, 1.);
+        assert!(bounds.top() >= HEADER && bounds.bottom() <= 280.);
+        assert_eq!(screen.view.login, LoginState::Approval);
+        assert_eq!(screen.data.profile, profile);
+        screen.draw(None);
+        assert_eq!(screen.view.builds, builds + 1);
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn general_settings_omit_the_windows_desktop_action() {
+    let mut screen = Screen::new(720, 648, 1.);
+    screen.draw(None);
+    let rows = &screen.view.cache.as_ref().unwrap().layout.rows;
+    assert!(
+        !rows
+            .iter()
+            .filter_map(|row| row.button())
+            .any(|(_, b)| b.label.as_str() == "Создать ярлык на рабочем столе")
+    );
+    screen.state.keyboard_focus(Some(NOTIFICATIONS));
+    screen
+        .view
+        .key(&mut screen.state, NamedKey::Tab, true, false, 648.);
+    #[cfg(target_os = "macos")]
+    assert_eq!(screen.state.focus, Some(Action::Setting(Set::Login(true))));
+    #[cfg(target_os = "linux")]
+    assert_eq!(screen.state.focus, Some(Action::Setting(Set::Open)));
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn keyboard_scrolls_to_both_recording_effects_and_accepts_mouse_input() {

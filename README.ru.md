@@ -10,20 +10,20 @@
 
 ## Скачать
 
-Откройте [выпуски на GitHub](https://github.com/Vlad1slav1vanov/liveshot/releases), включая предварительные версии. В разделе **Portable** доступны архивы, а в **Installer** — мастер установки Windows и образы диска для Mac. В выпуске 0.1.0 имена ZIP без `-portable`. Если пакетов пока нет, воспользуйтесь [сборкой из исходников](#сборка-из-исходников).
+Откройте [выпуски на GitHub](https://github.com/Vlad1slav1vanov/liveshot/releases), включая предварительные версии. В разделе **Portable** доступны архивы, а в **Installer** — образы диска для Mac. В выпуске 0.1.0 имена ZIP без `-portable`. Если пакетов пока нет, воспользуйтесь [сборкой из исходников](#сборка-из-исходников).
 
 | Система | Portable | Installer |
 |---|---|---|
-| Windows x64 | `windows-x64-portable.zip` | `windows-x64-installer.exe` |
+| Windows x64 | `windows-x64-portable.zip` | — |
 | Windows 11 ARM64 | `windows-arm64.zip` | — |
 | macOS 14+ · Apple Silicon | `macos-arm64-portable.zip` | `macos-arm64-installer.dmg` |
 | macOS 14+ · Intel | `macos-x64-portable.zip` | `macos-x64-installer.dmg` |
 | Linux x64 | `linux-x64.tar.gz` | — |
 | Linux ARM64 | `linux-arm64.tar.gz` | — |
 
-В Windows тип процессора указан в разделе **Параметры → Система → О системе → Тип системы**. ZIP для Windows ARM64 доступен начиная с первого выпуска, в котором он указан в разделе **Portable**.
-
 Сверьте SHA-256 пакета с `SHA256SUMS.txt` из того же выпуска и проверьте статус подписи издателя в заметках. Подробнее об [установке и запуске](docs/usage.ru.md#установка-или-запуск-из-zip) и [зависимостях Linux](docs/usage.ru.md#снимки-в-linux).
+
+**В Windows** проверьте тип процессора в разделе **Параметры → Система → О системе → Тип системы**. Если вы устанавливали прежнюю версию через мастер, см. [переход на Windows Portable](docs/usage.ru.md#переход-на-windows-portable). При первом запуске распакуйте подходящий ZIP в постоянную папку и откройте `liveshot.exe`.
 
 **На Mac** откройте DMG (для версии 0.2.0 распакуйте Portable ZIP), перетащите `Liveshot.app` в **«Программы»** и извлеките образ, если он подключён. Откройте копию из «Программ». Для локально подписанных сборок ad hoc без Developer ID и нотарификации Apple возможно предупреждение Gatekeeper. В разделе [«Первый запуск на macOS»](docs/usage.ru.md#первый-запуск-на-macos) описаны подтверждение запуска и разрешения на запись экрана.
 

@@ -77,10 +77,16 @@ def release_notes(number, records, repository, changelog=ROOT / "CHANGELOG.md"):
         "### Windows downloads / Загрузки для Windows",
         "",
         "In **Settings → System → About → System type**, check your processor. "
-        "Use `windows-arm64.zip` for Windows 11 on ARM64 or the Windows x64 files for an x64 processor.",
+        "Choose `windows-arm64.zip` for Windows 11 on ARM64 or `windows-x64-portable.zip` for x64. "
+        "The signature status below applies to `liveshot.exe` inside each ZIP. "
+        "Verify the ZIP checksum, extract it to a permanent folder and run `liveshot.exe`. "
+        f"Previously used the setup wizard? [Switch to Windows Portable]({docs}/usage.md#switch-to-windows-portable).",
         "",
         "Проверьте тип процессора в разделе **Параметры → Система → О системе → Тип системы**. "
-        "Выберите `windows-arm64.zip` для Windows 11 на ARM64 или файлы Windows x64 для процессора x64.",
+        "Выберите `windows-arm64.zip` для Windows 11 на ARM64 или `windows-x64-portable.zip` для x64. "
+        "Статус подписи ниже относится к `liveshot.exe` внутри каждого ZIP. "
+        "Сверьте сумму ZIP, распакуйте его в постоянную папку и запустите `liveshot.exe`. "
+        f"Пользовались мастером установки? [Переход на Windows Portable]({docs}/usage.ru.md#переход-на-windows-portable).",
         "",
         "### macOS downloads / Загрузки для macOS",
         "",
@@ -136,6 +142,13 @@ def validate_record(record, archive, target, kind, number, commit, *, macos_dist
                              f"(app={app}, container={container}, notarized={notarized})")
         return
     if target.system == "windows":
+        for field in ("archive_bytes", "executable_bytes", "unpacked_bytes", "saved_bytes"):
+            if type(record.get(field)) is not int or record[field] <= 0:
+                raise ValueError(f"{archive.name}: invalid {field}")
+        if record["archive_bytes"] != archive.stat().st_size:
+            raise ValueError(f"{archive.name}: incorrect archive_bytes")
+        if record["unpacked_bytes"] <= record["executable_bytes"]:
+            raise ValueError(f"{archive.name}: unpacked_bytes must include the EXE and licenses")
         allowed = {"unsigned", "authenticode"}
     else:
         allowed = {"unsigned"}

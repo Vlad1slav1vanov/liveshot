@@ -19,6 +19,8 @@ pub(super) struct Cache {
     path_copied: bool,
     #[cfg(any(windows, target_os = "macos"))]
     login: LoginState,
+    #[cfg(windows)]
+    desktop_shortcut: Option<DesktopShortcut>,
     #[cfg(any(windows, target_os = "macos"))]
     recording_cursor: Option<bool>,
     error: Option<(Action, String)>,
@@ -38,6 +40,10 @@ impl Cache {
         data: &Content<'_>,
         metrics: Metrics,
     ) -> bool {
+        #[cfg(windows)]
+        if self.desktop_shortcut != view.desktop_shortcut {
+            return false;
+        }
         #[cfg(any(windows, target_os = "macos"))]
         if self.path_copied != view.path_copied
             || self.login != view.login
@@ -77,6 +83,8 @@ impl Cache {
             path_copied: view.path_copied,
             #[cfg(any(windows, target_os = "macos"))]
             login: view.login.clone(),
+            #[cfg(windows)]
+            desktop_shortcut: view.desktop_shortcut,
             #[cfg(any(windows, target_os = "macos"))]
             recording_cursor: view.recording_cursor,
             error: view.error.clone(),

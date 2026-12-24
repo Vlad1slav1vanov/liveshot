@@ -6,8 +6,7 @@ mod windows;
 pub(crate) use macos::{login_launch, login_state, open_login_settings, set_login};
 #[cfg(windows)]
 pub(crate) use windows::{
-    installer_shortcut_command, login_state, open_login_settings, remove_installed_autostart,
-    set_login,
+    DesktopShortcut, create_desktop_shortcut, login_state, open_login_settings, set_login,
 };
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum LoginState {

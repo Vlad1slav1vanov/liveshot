@@ -131,6 +131,32 @@ impl Builder<'_> {
                 b.row("Автозапуск", state.hint(), controls);
                 b.line();
             }
+            #[cfg(windows)]
+            {
+                let start = b.nodes.len();
+                let top = b.y;
+                let hint = match b.view.desktop_shortcut {
+                    Some(DesktopShortcut::Created) => "Ярлык создан",
+                    Some(DesktopShortcut::AlreadyExists) => "Ярлык уже существует",
+                    None => "Открывать эту копию Liveshot",
+                };
+                b.row(
+                    "Быстрый запуск",
+                    hint,
+                    vec![Button::new(
+                        Setting(Set::CreateDesktopShortcut),
+                        "Создать ярлык на рабочем столе",
+                        Style::Button,
+                    )],
+                );
+                // Include the feedback in keyboard scrolling, but keep the hit area on the button.
+                for node in &mut b.nodes[start..] {
+                    if let Item::Control(button) = &mut node.item {
+                        button.reveal = Some(rect(b.x, top, b.w, b.y - top));
+                    }
+                }
+                b.line();
+            }
             b.row(
                 "Уведомления",
                 "Показывать результат после снимка или записи",

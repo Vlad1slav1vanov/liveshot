@@ -77,9 +77,14 @@ class BundleTests(unittest.TestCase):
                 if target.system == "macos":
                     data.update(signing="ad-hoc", app_signing="ad-hoc", notarized=False,
                                 container_signing="unsigned" if kind == INSTALLER else "not-applicable")
+                elif target.system == "windows":
+                    data.update(archive_bytes=file.stat().st_size, executable_bytes=4000,
+                                unpacked_bytes=4200, saved_bytes=1500)
                 (folder / report_name(kind)).write_text(json.dumps(data))
         self.arm_archive = (self.packages / "package-aarch64-pc-windows-msvc"
                             / f"liveshot-{self.number}-windows-arm64.zip")
+        self.x64_archive = (self.packages / "package-x86_64-pc-windows-msvc"
+                            / f"liveshot-{self.number}-windows-x64-portable.zip")
 
     def prepare_signed(self):
         for triple, target in TARGETS.items():
@@ -106,14 +111,44 @@ class BundleTests(unittest.TestCase):
 
     def test_exact_hashes_and_damage(self):
         files = self.assemble()
-        self.assertEqual(len(files), 10)
+        self.assertEqual(len(files), 9)
         sums = files[-1].read_text().splitlines()
+        self.assertEqual(len(sums), 8)
         self.assertEqual(sums, [f"{release.digest(p)}  {p.name}" for p in sorted(self.files, key=lambda p: p.name)])
+        records = json.loads((self.bundle / "manifest.json").read_bytes())
+        self.assertEqual(len(records), 8)
+        for archive in (self.x64_archive, self.arm_archive):
+            report = json.loads((archive.parent / report_name(PORTABLE)).read_bytes())
+            self.assertIn(report, records)
         arm_asset = self.bundle / "assets" / self.arm_archive.name
         self.assertIn(f"{release.digest(self.arm_archive)}  {arm_asset.name}", sums)
         arm_asset.write_bytes(arm_asset.read_bytes() + b"x")
         with self.assertRaisesRegex(ValueError, "SHA256"):
             release.verify_bundle(self.bundle, self.number, self.commit)
+
+    def test_verify_preview_checks_windows_format_checksums_and_revision(self):
+        self.assemble()
+        staged = self.root / "download"
+        shutil.copytree(self.bundle, staged)
+        command = ["release", "verify-preview", str(staged), str(release.ROOT), release.REPOSITORY, self.commit]
+        with patch.object(sys, "argv", command):
+            release.main()
+            for path, content, message in (
+                (staged / "assets" / f"liveshot-{self.number}-windows-x64-installer.exe", b"setup", "installer.exe"),
+                (staged / "assets" / release.SUMS, b"wrong", release.SUMS),
+                (staged / "commit.txt", b"b" * 40, "Wrong revision"),
+            ):
+                with self.subTest(path=path):
+                    path.write_bytes(content)
+                    with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as failure:
+                        release.main()
+                    self.assertEqual(failure.exception.code, 1)
+                    self.assertIn(message, errors.getvalue())
+                    if (original := self.bundle / path.relative_to(staged)).exists():
+                        shutil.copyfile(original, path)
+                    else:
+                        path.unlink()
+        release.verify_bundle(self.bundle, self.number, self.commit)
 
     @unittest.skipUnless(sys.platform == "linux", "The full-build launcher runs in WSL")
     def test_preview_launcher_verifies_its_own_workflow_before_saving(self):
@@ -159,6 +194,9 @@ elif args[:3] == ["run", "download", "42"]:
     shutil.copytree(bundle, destination)
     if mode == "corrupt":
         (destination / "assets" / "SHA256SUMS.txt").write_text("wrong")
+    elif mode == "old-windows":
+        archive = next((destination / "assets").glob("*-windows-x64-portable.zip"))
+        archive.with_name(archive.name.replace("portable.zip", "installer.exe")).write_bytes(b"setup")
     elif mode in ("missing-image", "old-pkg"):
         image = next((destination / "assets").glob("*-macos-x64-installer.dmg"))
         if mode == "old-pkg":
@@ -178,12 +216,13 @@ else:
         output = checkout / "dist/release-preview/42"
         sums = output / "assets" / release.SUMS
         expected = {p.name for p in self.files} | {release.SUMS}
-        self.assertEqual(len(expected), 10)
+        self.assertEqual(len(expected), 9)
         self.assertEqual({p.name for p in sums.parent.iterdir()}, expected)
         self.assertEqual((output / "commit.txt").read_text().strip(), self.commit)
         original = sums.read_bytes()
         for mode, message in (("forbidden", "permissions"), ("moved", "Branch moved"),
                               ("failed", "did not succeed"), ("corrupt", "SHA256"),
+                              ("old-windows", "windows-x64-installer.exe"),
                               ("old-pkg", "macos-x64-installer.pkg"), ("missing-image", "macos-x64-installer.dmg")):
             with self.subTest(mode=mode):
                 result = subprocess.run(command, env={**env, "LIVESHOT_TEST_MODE": mode},
@@ -195,11 +234,13 @@ else:
         release.verify_bundle(output, self.number, self.commit)
 
     def test_unexpected_content(self):
-        extra = self.files[0].parent / "unexpected.zip"
-        extra.write_bytes(b"duplicate")
-        with self.assertRaisesRegex(ValueError, "unexpected"):
-            self.assemble()
-        extra.unlink()
+        for name in ("unexpected.zip", f"liveshot-{self.number}-windows-x64-installer.exe", report_name(INSTALLER)):
+            with self.subTest(extra=name):
+                extra = self.x64_archive.parent / name
+                extra.write_bytes(b"unexpected")
+                with self.assertRaisesRegex(ValueError, "unexpected"):
+                    self.assemble()
+                extra.unlink()
         self.arm_archive.write_bytes(b"corrupt")
         with self.assertRaisesRegex(ValueError, "sha256"):
             self.assemble()
@@ -216,8 +257,23 @@ else:
             with self.assertRaisesRegex(ValueError, field):
                 self.assemble()
 
+    def test_windows_size_report_is_required_and_checked(self):
+        report = self.x64_archive.parent / report_name(PORTABLE)
+        original = json.loads(report.read_bytes())
+        for field, value in (("archive_bytes", original["archive_bytes"] + 1), ("executable_bytes", True),
+                             ("unpacked_bytes", original["executable_bytes"]), ("saved_bytes", 0)):
+            with self.subTest(field=field):
+                report.write_text(json.dumps({**original, field: value}))
+                with self.assertRaisesRegex(ValueError, field):
+                    self.assemble()
+        del original["saved_bytes"]
+        report.write_text(json.dumps(original))
+        with self.assertRaisesRegex(ValueError, "saved_bytes"):
+            self.assemble()
+        self.assertFalse(self.bundle.exists())
+
     def test_pair_requires_matching_executables(self):
-        report = self.files[0].parent / report_name(INSTALLER)
+        report = self.packages / "package-x86_64-apple-darwin" / report_name(INSTALLER)
         data = json.loads(report.read_bytes())
         report.write_text(json.dumps({**data, "payload_sha256": "3" * 64}))
         with self.assertRaisesRegex(ValueError, "different executables"):
@@ -275,7 +331,16 @@ else:
         self.assertEqual(changelog.strip(), release.info(self.number).strip())
         self.assertIn("System type", windows)
         self.assertIn("Тип системы", windows)
-        self.assertEqual(windows.count("`windows-arm64.zip`"), 2)
+        for suffix in ("windows-arm64.zip", "windows-x64-portable.zip"):
+            self.assertEqual(windows.count(f"`{suffix}`"), 2)
+        for page in ("usage.md#switch-to-windows-portable", "usage.ru.md#переход-на-windows-portable"):
+            self.assertIn(f"(https://github.com/{release.REPOSITORY}/blob/{self.tag}/docs/{page})", windows)
+        self.assertIn("run `liveshot.exe`", windows)
+        self.assertIn("запустите `liveshot.exe`", windows)
+        self.assertNotIn("-installer.exe", downloads)
+        self.assertNotIn("ThirdPartyLicenses.zip", downloads)
+        self.assertEqual(portable.count("- ["), 6)
+        self.assertEqual(installer.count("- ["), 2)
         for token in ("Apple silicon", "Intel", "arm64", "x64", "Finder", "DMG", "Applications", "Программы"):
             self.assertIn(token, macos)
         if signed:
@@ -289,7 +354,7 @@ else:
         self.assertNotIn("DMG", portable)
         self.assertNotIn(".pkg", installer)
         records = json.loads((self.bundle / "manifest.json").read_bytes())
-        self.assertEqual(len(records), 9)
+        self.assertEqual(len(records), 8)
         for record in records:
             section = portable if record["kind"] == PORTABLE else installer
             name = record["filename"]
@@ -298,8 +363,13 @@ else:
             self.assertIn(f"[{name}]({url}) · {release.SIGNING_LABELS[record['signing']]}", section)
 
     def test_ad_hoc_links_and_first_launch(self):
+        report = self.x64_archive.parent / report_name(PORTABLE)
+        report.write_text(json.dumps({**json.loads(report.read_bytes()), "signing": "authenticode"}))
         self.assemble()
         self.assert_package_links(signed=False)
+        note = (self.bundle / "notes.md").read_text(encoding="utf-8")
+        self.assertIn(f"/{self.x64_archive.name}) · Authenticode", note)
+        self.assertIn(f"/{self.arm_archive.name}) · Unsigned / Без подписи", note)
 
     def test_public_candidate_uses_the_signed_files_and_links_each_package_once(self):
         self.prepare_signed()
@@ -324,7 +394,7 @@ else:
 
     def assert_draft_upload(self, read, run, mode):
         files = self.assemble(signed=self.signed if mode == release.NOTARIZED else None)
-        self.assertEqual(len(files), 10)
+        self.assertEqual(len(files), 9)
         assets = [dict(name=p.name, state="uploaded", digest="sha256:" + release.digest(p))
                   for p in files]
         ref = f"{self.commit} refs/tags/{self.tag}\n"

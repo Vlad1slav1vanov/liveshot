@@ -9,6 +9,8 @@ use super::{
     Action, KeyOutcome, WindowUi,
     controls::{Group, Interaction, Target, step, target_at},
 };
+#[cfg(windows)]
+use crate::platform::startup::DesktopShortcut;
 use crate::{
     graphics::fonts::Fonts,
     model::Point,
@@ -59,6 +61,8 @@ pub(crate) enum SettingAction {
     Login(bool),
     #[cfg(any(windows, target_os = "macos"))]
     ManageLogin,
+    #[cfg(windows)]
+    CreateDesktopShortcut,
     Manual(usize),
     Reset(usize),
     Cancel,
@@ -86,6 +90,8 @@ pub(super) struct SettingsView {
     path_copied: bool,
     #[cfg(any(windows, target_os = "macos"))]
     login: LoginState,
+    #[cfg(windows)]
+    desktop_shortcut: Option<DesktopShortcut>,
     #[cfg(any(windows, target_os = "macos"))]
     recording_cursor: Option<bool>,
     error: Option<(Action, String)>,
@@ -98,6 +104,19 @@ pub(super) struct SettingsView {
 }
 
 impl SettingsView {
+    #[cfg(windows)]
+    fn desktop_shortcut_result(
+        &mut self,
+        state: &mut Interaction,
+        result: Result<DesktopShortcut>,
+    ) {
+        let action = Action::Setting(Set::CreateDesktopShortcut);
+        self.desktop_shortcut = result.as_ref().ok().copied();
+        self.error = result.err().map(|error| (action, format!("{error:#}")));
+        state.keyboard_focus(Some(action));
+        self.reveal = true;
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw(
         &mut self,
@@ -137,7 +156,7 @@ impl SettingsView {
                     .iter()
                     .filter_map(|row| row.button())
                     .filter(|(_, b)| b.enabled)
-                    .map(|(r, b)| (b.action, r)),
+                    .map(|(r, b)| (b.action, b.reveal.unwrap_or(r))),
             );
             self.cache = Some(Box::new(cache));
         }
@@ -194,6 +213,12 @@ impl SettingsView {
 }
 
 impl WindowUi {
+    #[cfg(windows)]
+    pub(crate) fn desktop_shortcut_result(&mut self, result: Result<DesktopShortcut>) {
+        self.settings_view
+            .desktop_shortcut_result(&mut self.interaction, result);
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn set_recording_cursor(&mut self, cursor: Option<bool>) {
         self.settings_view.recording_cursor = cursor;

@@ -1,0 +1,16 @@
+Liveshot is distributed under the MIT license. See LICENSE in this folder.
+The icon licenses are in LICENSE-LUCIDE.txt and LICENSE-FEATHER.txt.
+
+Open ThirdPartyLicenses.zip offline to read THIRD_PARTY_NOTICES.md and
+COPYRIGHT-library.html. The option-ext source and license are in the
+versioned .crate file beside them (a gzip-compressed tar archive).
+You can run Liveshot without extracting this inner ZIP.
+
+Liveshot распространяется по лицензии MIT. Её текст находится в файле
+LICENSE в этой папке. Лицензии значков приведены в LICENSE-LUCIDE.txt
+и LICENSE-FEATHER.txt.
+
+Откройте ThirdPartyLicenses.zip без подключения к сети. В нём находятся
+THIRD_PARTY_NOTICES.md и COPYRIGHT-library.html. Исходники и лицензия
+option-ext лежат рядом в файле .crate с номером версии (архив tar.gz).
+Для запуска Liveshot распаковывать этот внутренний ZIP не требуется.

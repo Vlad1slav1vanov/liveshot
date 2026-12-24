@@ -32,6 +32,7 @@ pub(super) struct Button {
     pub style: Style,
     pub enabled: bool,
     pub label: Label,
+    pub reveal: Option<Rect>,
 }
 
 impl Button {
@@ -41,6 +42,7 @@ impl Button {
             label: Label::new(label),
             style,
             enabled: true,
+            reveal: None,
         }
     }
     fn enabled(mut self, enabled: bool) -> Self {

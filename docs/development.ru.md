@@ -14,7 +14,7 @@ winget install --id Rustlang.Rustup --exact
 winget install --id Python.Python.3.12 --exact
 ```
 
-Установите [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/windows/cpp/overview/acquire-msvc) с нагрузкой **Разработка классических приложений на C++** и Windows SDK. Для Windows ARM64 выберите компоненты MSVC ARM64 и нативный Rust для ARM64. Для EXE-установщика Windows x64 установите [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4). Добавьте папку с `ISCC.exe` в PATH или задайте в PowerShell переменную `$env:ISCC` с полным путём к этому файлу.
+Установите [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/windows/cpp/overview/acquire-msvc) с нагрузкой **Разработка классических приложений на C++** и Windows SDK. Для Windows ARM64 выберите компоненты MSVC ARM64 и нативный Rust для ARM64.
 
 После установки откройте новое окно PowerShell. Если MSVC не найден, используйте **Developer PowerShell for Visual Studio**.
 
@@ -68,12 +68,12 @@ cargo build --release --locked
 
 | Цель | Команда из корня репозитория | Файлы |
 |---|---|---|
-| Windows x64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Portable ZIP и EXE-установщик |
-| Windows 11 ARM64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | Нативный ZIP с EXE |
+| Windows x64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | `liveshot-V-windows-x64-portable.zip` |
+| Windows 11 ARM64, PowerShell | `powershell -NoProfile -File .\scripts\build-windows.ps1` | `liveshot-V-windows-arm64.zip` |
 | Linux x64 или ARM64, Bash | `./scripts/build-linux.sh` | tar.gz |
 | macOS Intel или Apple Silicon, Terminal | `./scripts/build-macos.sh` | Portable ZIP и DMG с одним и тем же `Liveshot.app` |
 
-Каждая команда собирает цель из строки `host` в выводе `rustc -vV` и выводит пути к файлам в `dist/native-*/packages/`. Для проверки совместимости Linux-пакета используйте Debian 12.
+Каждая команда собирает цель из строки `host` в выводе `rustc -vV` и выводит пути к файлам в `dist/native-*/packages/`. В Windows получится один Portable ZIP. В имени файла `V` обозначает версию из `Cargo.toml`. Для проверки совместимости Linux-пакета используйте Debian 12.
 
 На Mac скрипт подписывает приложение локально (ad hoc) и создаёт образ диска штатной утилитой `hdiutil`. Оба пакета можно собрать и распространять без аккаунта разработчика Apple. При первом запуске возможно предупреждение Gatekeeper. См. [проверку пакетов](releasing.md#verify-the-native-release-package) и [режимы выпуска](releasing.md#choose-the-macos-release-mode).
 
@@ -87,4 +87,4 @@ cargo build --release --locked
 ./scripts/build-all.sh Vlad1slav1vanov/liveshot main
 ```
 
-Скрипт покажет SHA выбранного коммита на GitHub и ссылку на прогон. После успешной проверки в `dist/release-preview/<ID>/assets/` появятся девять пакетов (шесть портативных архивов, один EXE-установщик Windows и два DMG для Mac) и `SHA256SUMS.txt`. Если ветка ещё выпускает PKG, отсутствует DMG или не совпала контрольная сумма, скрипт сообщит об ошибке и сохранит предыдущие загрузки. Проверка не создаёт тегов и релизов. [Подготовка публичного релиза](releasing.md#prepare-a-draft)
+Скрипт покажет SHA выбранного коммита на GitHub и ссылку на прогон. После успешной проверки в `dist/release-preview/<ID>/assets/` появятся восемь пакетов (шесть портативных архивов и два DMG для Mac) и `SHA256SUMS.txt`. Если ветка ещё выпускает установщик Windows или PKG, отсутствует пакет или не совпала контрольная сумма, скрипт сообщит об ошибке и сохранит предыдущие загрузки. Проверка не создаёт тегов и релизов. [Подготовка публичного релиза](releasing.md#prepare-a-draft)

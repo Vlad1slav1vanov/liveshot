@@ -34,23 +34,14 @@ fn run() -> Result<()> {
     }
 
     #[cfg(windows)]
-    match arg.as_deref() {
-        Some("--background") => return app::run(None, true),
-        Some("--remove-installed-autostart") => {
-            return platform::startup::remove_installed_autostart();
-        }
-        _ => {}
+    if arg.as_deref() == Some("--background") {
+        return app::run(None, true);
     }
     let initial = arg.as_deref().map(Command::parse).transpose()?;
     app::run(initial, false)
 }
 
 fn main() {
-    #[cfg(windows)]
-    if let Some(code) = platform::startup::installer_shortcut_command() {
-        std::process::exit(code);
-    }
-
     if let Err(e) = run() {
         eprintln!("Liveshot: {e:#}");
         #[cfg(target_os = "windows")]

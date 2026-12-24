@@ -14,7 +14,10 @@ import zipfile
 import macos_package
 from notices import FILE, source_archive
 from targets import INSTALLER, PORTABLE, ROOT, TARGETS, version
-import windows_package
+
+WINDOWS_LICENSES = ("LICENSE", "LICENSE-LUCIDE.txt", "LICENSE-FEATHER.txt")
+LICENSE_GUIDE = ROOT / "packaging/LICENSES.txt"
+LICENSE_ARCHIVE = "ThirdPartyLicenses.zip"
 
 
 def output(*args):
@@ -72,7 +75,7 @@ def main():
         parser.error(f"Not a release target: {target}")
     if args.with_installer:
         if target not in TARGETS or INSTALLER not in TARGETS[target].kinds:
-            parser.error(f"No installer for {target}")
+            parser.error(f"{target} supports only Portable packages")
         if target != host:
             parser.error("The installer requires a native build")
     windows = "windows" in target
@@ -120,6 +123,12 @@ def prepare_stage(binary, stage, target, number):
     elif "windows" in target:
         executable = stage / "liveshot.exe"
         resources = stage
+        with zipfile.ZipFile(stage / LICENSE_ARCHIVE, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as docs:
+            for name, source in notices.items():
+                if name not in WINDOWS_LICENSES:
+                    docs.write(source, name)
+        notices = {name: notices[name] for name in WINDOWS_LICENSES}
+        notices[LICENSE_GUIDE.name] = LICENSE_GUIDE
     else:
         executable = stage / "bin/liveshot"
         resources = stage / "share/doc/liveshot"
@@ -153,6 +162,8 @@ def pack_portable(stage, archive, target):
 
 
 def pack(binary, dist, target, version, *, with_installer=False):
+    if with_installer and target not in macos_package.ARCHITECTURES:
+        raise ValueError(f"{target} supports only Portable packages")
     dist.mkdir(exist_ok=True)
     archives = {PORTABLE: dist / local_filename(version, target, PORTABLE)}
     with tempfile.TemporaryDirectory() as tmp:
@@ -163,10 +174,7 @@ def pack(binary, dist, target, version, *, with_installer=False):
         pack_portable(stage, archives[PORTABLE], target)
         if with_installer:
             installer = dist / local_filename(version, target, INSTALLER)
-            if target in macos_package.ARCHITECTURES:
-                macos_package.build_dmg(stage, installer)
-            else:
-                windows_package.build_installer(stage, installer, version)
+            macos_package.build_dmg(stage, installer)
             archives[INSTALLER] = installer
     return archives
 

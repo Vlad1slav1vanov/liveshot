@@ -1,8 +1,10 @@
+from io import BytesIO
 import os
 from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -25,20 +27,21 @@ class TargetTests(unittest.TestCase):
     def test_release_names(self):
         arm = TARGETS["aarch64-pc-windows-msvc"]
         self.assertEqual(arm.runner, "windows-11-arm")
-        self.assertEqual(arm.kinds, (PORTABLE,))
+        for target in TARGETS.values():
+            if target.system == "windows":
+                self.assertEqual(target.kinds, (PORTABLE,))
+                with self.assertRaisesRegex(ValueError, "installer"):
+                    target.filename("1.0.0", INSTALLER)
         for version in ("0.1.0", "10.23.456"):
             names = [target.filename(version, kind) for target in TARGETS.values() for kind in target.kinds]
             self.assertCountEqual(names, [
                 f"liveshot-{version}-{suffix}" for suffix in (
-                    "windows-x64-portable.zip", "windows-x64-installer.exe",
-                    "windows-arm64.zip",
+                    "windows-x64-portable.zip", "windows-arm64.zip",
                     "macos-arm64-portable.zip", "macos-arm64-installer.dmg",
                     "macos-x64-portable.zip", "macos-x64-installer.dmg",
                     "linux-x64.tar.gz", "linux-arm64.tar.gz",
                 )
             ])
-        with self.assertRaisesRegex(ValueError, "installer"):
-            arm.filename("1.0.0", INSTALLER)
 
     def test_native_build_uses_the_package_matrix(self):
         for triple, target in TARGETS.items():
@@ -52,14 +55,8 @@ class TargetTests(unittest.TestCase):
                 patch.object(build_native.shutil, "which", return_value=None) as compiler,
                 patch.object(build_native.subprocess, "run") as package_command,
             ):
-                if target.installer_suffix == ".exe":
-                    with self.assertRaisesRegex(ValueError, "Install Inno Setup .*ISCC.exe"):
-                        build_native.build(target.system)
-                    package_command.assert_not_called()
-                    self.assertFalse((Path(tmp) / "dist").exists())
-                    compiler.return_value = r"C:\Inno Setup 6\ISCC.exe"
-
                 build_native.build(target.system)
+                compiler.assert_not_called()
                 command = package_command.call_args.args[0]
                 self.assertEqual(Path(command[1]), Path(tmp) / "scripts/package.py")
                 self.assertEqual("--with-installer" in command, INSTALLER in target.kinds)
@@ -146,12 +143,26 @@ class PackageTests(unittest.TestCase):
                         for name, src in self.files.items():
                             self.assertEqual(tar.extractfile("share/doc/liveshot/" + name).read(), src.read_bytes())
                 else:
-                    prefix = "Liveshot.app/Contents/Resources/" if target.system == "macos" else ""
                     with zipfile.ZipFile(archive) as z:
                         if target.system == "windows":
                             self.assertEqual(z.read("liveshot.exe"), self.exe.read_bytes())
+                            self.check_windows_licenses(z)
+                            continue
                         for name, src in self.files.items():
-                            self.assertEqual(z.read(prefix + name), src.read_bytes())
+                            self.assertEqual(z.read("Liveshot.app/Contents/Resources/" + name), src.read_bytes())
+
+    def check_windows_licenses(self, archive):
+        licenses = {"LICENSE", "LICENSE-LUCIDE.txt", "LICENSE-FEATHER.txt"}
+        self.assertCountEqual(archive.namelist(), [*licenses, "liveshot.exe", "LICENSES.txt", "ThirdPartyLicenses.zip"])
+        for name in licenses:
+            self.assertEqual(archive.read(name), self.files[name].read_bytes())
+        guide = archive.read("LICENSES.txt").decode("utf-8")
+        for text in ("ThirdPartyLicenses.zip", "offline", "без подключения к сети", "option-ext"):
+            self.assertIn(text, guide)
+        with zipfile.ZipFile(BytesIO(archive.read("ThirdPartyLicenses.zip"))) as docs:
+            self.assertCountEqual(docs.namelist(), self.files.keys() - licenses)
+            for name in docs.namelist():
+                self.assertEqual(docs.read(name), self.files[name].read_bytes())
 
     @unittest.skipIf(os.name == "nt", "Creating a symlink can require administrator rights on Windows")
     def test_mac_formats_share_one_signed_app(self):
@@ -204,29 +215,21 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             package.stage_release({PORTABLE: archive}, target, dest)
 
-    def test_windows_installer_reuses_the_portable_payload(self):
-        target = TARGETS["x86_64-pc-windows-msvc"]
-        with patch("package.windows_package.build_installer") as build_installer:
-            def check_inputs(stage, installer, number):
-                self.assertEqual(number, "1.2.3")
-                self.assertEqual((stage / "liveshot.exe").read_bytes(), self.exe.read_bytes())
-                for name, source in self.files.items():
-                    self.assertEqual((stage / name).read_bytes(), source.read_bytes())
-                installer.write_bytes(b"mock installer")
-
-            build_installer.side_effect = check_inputs
-            archives = package.pack(self.exe, self.root, target.triple, "1.2.3", with_installer=True)
-        self.assertEqual(set(archives), {PORTABLE, INSTALLER})
-        with zipfile.ZipFile(archives[PORTABLE]) as portable:
-            self.assertEqual(portable.read("liveshot.exe"), self.exe.read_bytes())
-
-    def test_windows_installer_verification_uses_the_package_version(self):
-        target = TARGETS["x86_64-pc-windows-msvc"]
-        archive = self.root / target.filename("1.2.3", INSTALLER)
-        with patch("windows_package.installed_app") as install:
-            with verifier.payload(archive, self.root, target, "1.2.3", INSTALLER) as installed:
-                self.assertEqual(installed, install.return_value.__enter__.return_value)
-            install.assert_called_once_with(archive, self.root / "install", "1.2.3")
+    def test_windows_has_no_installer(self):
+        for target in TARGETS.values():
+            if target.system != "windows":
+                continue
+            with self.subTest(target=target.triple):
+                for script, args in (("package.py", ["--target", target.triple]),
+                                     ("verify_package.py", [target.triple, str(self.root)])):
+                    result = subprocess.run([sys.executable, Path(__file__).with_name(script),
+                                             *args, "--with-installer"], text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("only Portable", result.stderr)
+                with self.assertRaisesRegex(ValueError, "only Portable"):
+                    package.pack(self.exe, self.root, target.triple, "1.2.3", with_installer=True)
+                with self.assertRaisesRegex(ValueError, "only Portable"):
+                    verifier.verify(self.exe, target, "1.2.3", INSTALLER)
 
     def test_windows_signature_prefers_pwsh_and_preserves_verification(self):
         with patch("windows_package.shutil.which", return_value="pwsh.exe"), patch(
@@ -271,30 +274,110 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(verifier.architecture(PE_HEADER + b"\x64\xaa"), "aarch64-pc-windows-msvc")
 
         target = TARGETS["aarch64-pc-windows-msvc"]
-        archive = self.root / target.filename("1.2.3")
-        with zipfile.ZipFile(archive, "w") as z:
-            z.writestr("liveshot.exe", PE_HEADER + b"\x64\x86")
-        with patch("verify_package.platform.system", return_value="Windows"), patch(
-            "verify_package.subprocess.run"
-        ) as run:
+        self.exe.write_bytes(PE_HEADER + b"\x64\x86")
+        archive = package.pack(self.exe, self.root, target.triple, "1.2.3")[PORTABLE]
+        with patch("verify_package.materials", return_value=self.files), patch("subprocess.run") as run:
             with self.assertRaisesRegex(ValueError, "Expected aarch64-pc-windows-msvc, found x86_64-pc-windows-msvc"):
                 verifier.verify(archive, target, "1.2.3")
             run.assert_not_called()
 
+    def windows_archive(self, target):
+        icons = package.ROOT / "assets/icons"
+        machine = b"\x64\xaa" if target.triple.startswith("aarch64") else b"\x64\x86"
+        self.exe.write_bytes(PE_HEADER + machine + (icons / "liveshot.ico").read_bytes()
+                             + (icons / "tray-recording.ico").read_bytes())
+        return package.pack(self.exe, self.root, target.triple, "1.2.3")[PORTABLE]
+
     def test_windows_arm64_portable_notices(self):
         target = TARGETS["aarch64-pc-windows-msvc"]
-        icons = package.ROOT / "assets/icons"
-        self.exe.write_bytes(PE_HEADER + b"\x64\xaa" + (icons / "liveshot.ico").read_bytes()
-                             + (icons / "tray-recording.ico").read_bytes())
-        archive = package.pack(self.exe, self.root, target.triple, "1.2.3")[PORTABLE]
+        archive = self.windows_archive(target)
         unpacked = self.root / "unpacked"
         unpacked.mkdir()
-        verifier.unpack(archive, unpacked)
+        verifier.unpack(archive, unpacked, windows=True)
         self.assertEqual(verifier.inspect(unpacked, target, "1.2.3"), unpacked / "liveshot.exe")
 
-        (unpacked / package.FILE.name).unlink()
-        with self.assertRaisesRegex(ValueError, "THIRD_PARTY_NOTICES"):
+        (unpacked / "LICENSES.txt").write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "LICENSES.txt"):
             verifier.inspect(unpacked, target, "1.2.3")
+
+    def test_windows_size_report(self):
+        for triple in ("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"):
+            target = TARGETS[triple]
+            archive = self.windows_archive(target)
+            with zipfile.ZipFile(archive) as z:
+                unpacked = sum(len(z.read(name)) for name in z.namelist())
+            executable = len(self.exe.read_bytes())
+            original = executable + sum(len(source.read_bytes()) for source in self.files.values())
+            with (self.subTest(triple=triple), patch("verify_package.materials", return_value=self.files),
+                  patch("verify_package.output", return_value="test"), patch("platform.platform", return_value="Windows"),
+                  patch("windows_package.signature", return_value="unsigned"), patch("subprocess.run") as run):
+                report = verifier.verify(archive, target, "1.2.3")
+                self.assertEqual(report["archive_bytes"], len(archive.read_bytes()))
+                self.assertEqual(report["executable_bytes"], executable)
+                self.assertEqual(report["unpacked_bytes"], unpacked)
+                self.assertEqual(report["saved_bytes"], original - unpacked)
+                self.assertGreater(report["saved_bytes"], 0)
+                self.assertEqual(run.call_args.args[0][1:], ["--help"])
+
+    def test_windows_requires_net_savings(self):
+        stage = self.root / "stage"
+        stage.mkdir()
+        exe = stage / "liveshot.exe"
+        exe.write_bytes(b"test")
+        (stage / "LICENSES.txt").write_bytes(b"guide")
+        inner = stage / "ThirdPartyLicenses.zip"
+        source = self.root / "original"
+        source.write_bytes(bytes(100))
+        for length in (95, 96):
+            inner.write_bytes(bytes(length))
+            with self.assertRaisesRegex(ValueError, "no space saved"):
+                verifier.windows_sizes(self.exe, exe, {"original": source})
+        inner.write_bytes(bytes(94))
+        self.assertEqual(verifier.windows_sizes(self.exe, exe, {"original": source})["saved_bytes"], 1)
+
+    def test_invalid_windows_materials_rejected_before_launch(self):
+        target = TARGETS["x86_64-pc-windows-msvc"]
+        archive = self.windows_archive(target)
+
+        def contents(source):
+            with zipfile.ZipFile(source) as z:
+                return {name: z.read(name) for name in z.namelist()}
+
+        def rewrite(files, name=None, issue=None):
+            data = BytesIO()
+            with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as z:
+                for entry, content in files.items():
+                    if entry == name:
+                        if issue == "missing":
+                            continue
+                        if issue == "modified":
+                            content = b"changed"
+                        if issue == "duplicate":
+                            z.writestr(entry, content)
+                    z.writestr(entry, content)
+                if issue == "extra":
+                    z.writestr("extra.txt", b"unexpected")
+            return data.getvalue() if issue != "damaged" else data.getvalue()[:-32]
+
+        outer = contents(archive)
+        inner = contents(BytesIO(outer[package.LICENSE_ARCHIVE]))
+        for name, files in (("LICENSE", outer), (package.FILE.name, inner)):
+            for issue in ("missing", "modified", "duplicate", "extra", "damaged"):
+                with self.subTest(name=name, issue=issue):
+                    if issue == "duplicate":
+                        with self.assertWarnsRegex(UserWarning, "Duplicate"):
+                            data = rewrite(files, name, issue)
+                    else:
+                        data = rewrite(files, name, issue)
+                    if files is inner:
+                        data = rewrite({**outer, package.LICENSE_ARCHIVE: data})
+                    archive.write_bytes(data)
+                    with (patch("verify_package.materials", return_value=self.files),
+                          patch("windows_package.signature") as signature, patch("subprocess.run") as run,
+                          self.assertRaises((ValueError, zipfile.BadZipFile))):
+                        verifier.verify(archive, target, "1.2.3")
+                    signature.assert_not_called()
+                    run.assert_not_called()
 
     def test_mac_payload_checks_precede_launch(self):
         target = TARGETS["aarch64-apple-darwin"]
@@ -331,6 +414,7 @@ class PackageTests(unittest.TestCase):
         other = self.root / "different"
         other.write_bytes(b"different")
         with (patch("verify_package.unpack"), patch("macos_package.copy_from_dmg"),
+              patch("verify_package.materials", return_value=self.files),
               patch("verify_package.inspect", side_effect=[self.exe, self.exe, other]),
               patch("platform.platform", return_value="macOS"),
               patch("verify_package.output", return_value="test"),

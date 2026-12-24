@@ -42,13 +42,14 @@ class Target:
         if kind not in self.kinds:
             raise ValueError(f"Unsupported package type {kind!r} for {self.triple}")
         arch = {"aarch64": "arm64", "x86_64": "x64"}[self.triple.split("-")[0]]
-        kind_suffix = f"-{kind}" if self.installer_suffix else ""
+        # Windows x64 keeps its published Portable name after retiring setup.
+        kind_suffix = f"-{kind}" if self.system == "macos" or (self.system == "windows" and arch == "x64") else ""
         extension = self.installer_suffix if kind == INSTALLER else self.suffix
         return f"liveshot-{number}-{self.system}-{arch}{kind_suffix}{extension}"
 
 
 TARGETS = {t.triple: t for t in (
-    Target("x86_64-pc-windows-msvc", "windows-2025", installer_suffix=".exe"),
+    Target("x86_64-pc-windows-msvc", "windows-2025"),
     Target("aarch64-pc-windows-msvc", "windows-11-arm"),
     Target("aarch64-apple-darwin", "macos-26", installer_suffix=".dmg"),
     Target("x86_64-apple-darwin", "macos-26-intel", installer_suffix=".dmg"),

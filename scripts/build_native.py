@@ -1,6 +1,5 @@
 """Build the portable package and any installer for this host."""
 import argparse
-import os
 from pathlib import Path
 import platform
 import shutil
@@ -20,8 +19,6 @@ def build(system):
     target = TARGETS.get(triple)
     if target is None or target.system != system:
         raise ValueError(f"Unsupported Rust host {triple!r}. Select a native toolchain from scripts/targets.py.")
-    if target.installer_suffix == ".exe" and not shutil.which(os.environ.get("ISCC", "ISCC.exe")):
-        raise ValueError("Install Inno Setup 6.7.4 and put ISCC.exe on PATH or set ISCC to its full path.")
 
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)

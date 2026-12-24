@@ -77,25 +77,6 @@ jobs:
         run: |
           python scripts/notices.py
           python -m unittest discover -s scripts -v
-      - name: Set up Inno Setup 6.7.4
-        if: matrix.installer_suffix == '.exe'
-        shell: pwsh
-        timeout-minutes: 5
-        run: |
-          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
-          $directory = Join-Path $env:RUNNER_TEMP 'inno-setup-6.7.4'
-          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
-          $expected = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
-          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) {
-            throw 'Inno Setup SHA-256 mismatch'
-          }
-          $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$directory`""
-          $install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
-          $compiler = Join-Path $directory 'ISCC.exe'
-          if ($install.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
-            throw "Inno Setup installation failed ($($install.ExitCode))"
-          }
-          "ISCC=$compiler" >> $env:GITHUB_ENV
       - name: Verify the native packages
         run: |
           arguments=()
